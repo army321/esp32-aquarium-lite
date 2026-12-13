@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>微光鱼缸 · 小鱼缸</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101112;color:#f4f2ec;font:14px system-ui,'Microsoft YaHei',sans-serif;--tone:#ff9fcb}body.ray{--tone:#58eedc}main{width:min(520px,94vw);min-height:100svh;margin:auto;display:flex;flex-direction:column;justify-content:center;gap:20px;padding:20px 0}header,footer,section,nav{display:flex;align-items:center;justify-content:space-between}h1{font-size:20px;margin:0;font-weight:600}small,output{font:12px Consolas,monospace;color:#a4a6a8}header span{display:flex;gap:8px;align-items:center;color:var(--tone)}i{width:7px;height:7px;background:currentColor;border-radius:50%}figure{margin:auto 0;flex:none;align-self:center;margin-block:0;padding:15px;background:#060707;border:1px solid #3e4041;border-radius:15px;box-shadow:0 10px 20px #0006,inset 0 0 0 4px #1d1e20}canvas{display:block;width:min(480px,calc(94vw - 36px),max(240px,100svh - 235px));image-rendering:pixelated;background:#000}body.native canvas{width:240px}button{border:0;color:#babbbc;background:none;font:inherit;cursor:pointer;min-height:38px;min-width:40px;border-radius:5px}button:hover{color:white;background:#343539}button[aria-pressed=true]{background:#37383a;color:white}nav{gap:3px;background:#202123;border-radius:7px;padding:3px}nav button{padding:0 16px}#pause{background:var(--tone);color:#101112;border-radius:50%;width:42px;height:42px;display:grid;place-items:center}#pause:hover{filter:brightness(1.12)}#pause:before{content:'';width:5px;height:14px;border-inline:4px solid}#pause.still:before{width:0;height:0;border:8px solid transparent;border-left:13px solid;margin-left:12px}footer{border-top:1px solid #323335;padding-top:12px}input{width:100%;margin:0;accent-color:var(--tone);cursor:pointer}section{gap:16px}output{white-space:nowrap}#zoom{font:15px monospace}aside{display:flex;gap:10px;align-items:center}@media(max-width:440px){main{gap:14px}nav button{padding:0 9px}aside{gap:4px}}
+body.tank{--tone:#8fe8c7}nav button{padding:0 11px} @media(max-width:440px){nav button{padding:0 5px;font-size:13px}aside{gap:0}footer{gap:4px}nav{gap:1px}}
+</style>
+<main><header><h1>微光鱼缸</h1><span><i></i><b id="animal"></b></span></header>
+<figure><canvas width="240" height="240" aria-label="鱼缸屏幕"></canvas></figure>
+<section><input type="range" value="0" min="0" max="11999" aria-label="场景进度"><output></output></section>
+<footer><nav><button data-mode="3">小鱼缸</button><button data-mode="1">水母</button><button data-mode="2">魔鬼鱼</button><button data-mode="0" title="轮换两种特写">轮换</button></nav><aside><button id="zoom" title="切换原始尺寸与放大显示">1×</button><button id="pause" title="暂停" aria-label="暂停"></button></aside></footer>
+<small>ST7789　/　240 × 240　/　RGB565</small></main>
+<script>
+'use strict';
+const light=new Uint8Array(57600), colors=new Uint16Array(256);
+let ox,oy,co,si,lastX,lastY,ink;
+const {sin:sinf,cos:cosf,abs:fabsf,sqrt:sqrtf,trunc:int}=Math;
+const fmodf=(x,y)=>x%y, float=Number, erase=()=>light.fill(0);
+function ramp(a, b, u) {
+  return (a * (64-u) + b * u) >> 6;
+}
+function palette(ray) {
+  for (let i=0; i<256; ++i) {
+    let u=i&63;
+    let a=ray ? 0x052858 : 0x271561;
+    let b=ray ? 0x087bc8 : 0x9640e8;
+    let c=ray ? 0x21f5de : 0xff72bb;
+    let lo=i<64 ? 0 : i<128 ? a : i<192 ? b : c;
+    let hi=i<64 ? a : i<128 ? b : i<192 ? c : 0xffffff;
+    let r=ramp(lo>>16,hi>>16,u);
+    let g=ramp((lo>>8)&255,(hi>>8)&255,u);
+    let blue=ramp(lo&255,hi&255,u);
+    colors[i]=((r>>3)<<11)|((g>>2)<<5)|(blue>>3);
+  }
+}
+function pose(x,y,angle) {
+  ox=x; oy=y; co=cosf(angle); si=sinf(angle);
+}
+// Peak blending keeps the same brightness at the joins of a curve.
+function spot(x,y,radius,power) {
+  let l=int(x-radius), r=int(x+radius), top=int(y-radius), bot=int(y+radius);
+  let gain=power/(radius*radius);
+  for(let j=top<0?0:top; j<=bot && j<240; ++j) {
+    let row=power-(y-j)*(y-j)*gain;
+    if(row<=0) continue;
+    for(let i=l<0?0:l; i<=r && i<240; ++i) {
+      let v=row-(x-i)*(x-i)*gain;
+      let index=j*240+i;
+      if(ink<0) {
+        if(v>light[index]) light[index]=int(v>255?255:v);
+      } else if(v>3 && v>((light[index]&63)<<2)) {
+        light[index]=(ink<<6)|(int(v>255?255:v)>>2);
+      }
+    }
+  }
+}
+function bead(x,y,radius,power) {
+  let a=ox+x*co-y*si, b=oy+y*co+x*si;
+  spot(a,b,radius*2.8,power*.31);
+  spot(a,b,radius,power);
+}
+function move(x,y) {
+  lastX=ox+x*co-y*si; lastY=oy+y*co+x*si;
+}
+function trace(x,y,power,width) {
+  let a=ox+x*co-y*si, b=oy+y*co+x*si;
+  let dx=a-lastX, dy=b-lastY;
+  let major=fabsf(dx)>fabsf(dy)?fabsf(dx):fabsf(dy);
+  let n=1+int(major*1.12);
+  for(let k=1;k<=n;k++) {
+    let t=float(k)/n, sx=lastX+dx*t, sy=lastY+dy*t;
+    if(power>94 && (k&1)) spot(sx,sy,width*2.7,power*.24);
+    spot(sx,sy,width,power);
+  }
+  lastX=a; lastY=b;
+}
+function plankton(phase) {
+  for(let i=0;i<54;i++) {
+    let hash=(i*113+i*i*31)%997;
+    let x=5+(hash*41)%230+3*sinf(phase+i);
+    let y=fmodf(240+(hash*19)%240-240*phase/6.2831853,240.);
+    let v=48+28*sinf(phase*2+i*7);
+    spot(x,y,i%6==0?1.7:1.1,v);
+    if(i%9==0) spot(x,y,3,v*.34);
+  }
+}
+function jelly(p) {
+  let beat=4*p, pulse=cosf(beat);
+  let w=54+7*pulse, h=44-5*pulse;
+  pose(120+20*sinf(p),89+9*sinf(2*p)-6*sinf(beat),.14*cosf(p));
+  // Long filaments and shorter, ruffled oral arms. The wave travels down.
+  for(let i=-5;i<=5;i++) {
+    let root=i*.157, length=110-30*root*root+11*cosf(i*3.9);
+    let frill=(i==-1 || i==1);
+    if(frill) length=77;
+    move(root*w,0);
+    for(let k=1;k<=38;k++) {
+      let u=k/38., wave=beat-6*u;
+      let drift=16*sinf(2*p-4*u+i*.42)-18*cosf(p-1.8*u);
+      let x=root*(54+7*cosf(beat-u*4))+u*drift+(2+6*u)*sinf(wave+i*1.8)*u;
+      if(frill) x+=4*u*sinf(beat-31*u+i);
+      let y=u*(length+4*sinf(wave+i));
+      let v=139+53*cosf(wave+i*1.27)+25*cosf(i*2.2)-31*u;
+      trace(x,y,frill?185-70*u:v,frill?3.4-2*u:1.5-.48*u);
+      if((k+i*2)%15==0) bead(x,y,1.5,v+47);
+    }
+  }
+  // Draw translucent tissue as a set of curved parallels.
+  for(let j=0;j<=50;j++) {
+    let s=j/50., r=w*sqrtf(1-s*s);
+    move(-r,-s*h);
+    for(let k=1;k<=12;k++) {
+      let u=k/6.-1;
+      let v=39+48*s*s+24*u*u+25*cosf(s*6+beat)*s;
+      trace(u*r,-h*s+8*(1-u*u)*(1-s),v,1.36);
+    }
+  }
+  for(let i=-3;i<=3;i++) {
+    let q=i/3.;
+    move(0,-h);
+    for(let k=1;k<=25;k++) {
+      let t=k*.062832, x=q*w*sinf(t);
+      trace(x,-h*cosf(t)+7*(1-q*q)*sinf(t),i*i==9?243:124+22*cosf(t*4+i),i*i==9?1.9:1.13);
+    }
+  }
+  // Four luminous lobes inside the bell.
+  for(let i=0;i<4;i++) {
+    let angle=i*1.5707963+.26*sinf(p);
+    for(let k=0;k<=22;k++) {
+      let a=angle+k*.2855993;
+      let x=w*(.22*cosf(angle)+.144*cosf(a));
+      let y=h*(-.34+.16*sinf(angle)+.107*sinf(a));
+      if(k==0) move(x,y); else trace(x,y,200+22*sinf(beat+a),1.62);
+    }
+  }
+  for(let i=0;i<=88;i++) {
+    let a=i*.03569992, t=sinf(a);
+    let x=-w*cosf(a), y=t*(9+2*cosf(a*16)+1.2*sinf(beat-a*5));
+    if(!i) move(x,y); else trace(x,y,228+23*t,1.75);
+    if(i%4==0) bead(x,y-4*t,1.5,236);
+  }
+  for(let i=1;i<=28;i++) {
+    let a=i*2.4, s=.33+.57*((i*13)%29)/29.;
+    bead(.87*w*cosf(a)*sqrtf(1-s*s),-s*h,1.37,175+57*sinf(beat+i));
+  }
+}
+function manta(p) {
+  let flap=3*p, turn=.51*cosf(p)-.23;
+  pose(119+14*sinf(p),108+13*sinf(2*p+.4)+5*cosf(flap),turn);
+  move(0,32);
+  for(let k=1;k<=36;k++) {
+    let u=k/36.;
+    let lag=32*(cosf(p)-cosf(p-1.7*u));
+    trace(u*(lag+13*sinf(flap-5*u)),32+72*u,213-93*u,2.28-1.25*u);
+  }
+  for(let side=-1;side<=1;side+=2) {
+    // One spanwise wave drives both edges, veins and spotted markings.
+    let x0=0, front0=-38, back0=43;
+    for(let k=0;k<=100;k++) {
+      let u=k*.01, wave=flap-3.9*u+side*.41*sinf(p);
+      let lift=sinf(wave);
+      let x=side*u*(98-14*lift*lift+side*5*sinf(p));
+      let bend=29*u*u*lift;
+      let front=-38+43*u*u+8*u+bend;
+      let back=43-60*u+30*u*u+bend+10*u*(1-u)*sinf(wave-1.8);
+      move(x,front);
+      trace(x,back,37+40*cosf(wave)*cosf(wave)+24*(1-u),1.55);
+      if(k>0) {
+        move(x0,front0); trace(x,front,245-22*u,1.86);
+        move(x0,back0); trace(x,back,155+60*u,1.48);
+        for(let j=1;j<=3;j++) {
+          let f=.24*j;
+          move(x0,front0+f*(back0-front0));
+          trace(x,front+f*(back-front),100+34*sinf(wave+j),1.08);
+        }
+      }
+      if(k>=21 && k<84 && k%7==0) {
+        bead(x,front+(back-front)*(.18+.09*sinf(k)),1.95-.6*u,234);
+        bead(x,front+(back-front)*(.5+.1*cosf(k)),1.46,189);
+      }
+      x0=x; front0=front; back0=back;
+    }
+    // Cephalic fins, eyes, shoulder arcs.
+    move(side*19,-35);
+    trace(side*17,-46,231,2.6); trace(side*19,-54,239,2.1);
+    trace(side*12,-49,182,1.57); trace(side*9,-38,179,1.72);
+    bead(side*20,-32,3.25,255);
+    move(side*20,-31);
+    for(let j=1;j<=30;j++) {
+      let t=j/30.;
+      trace(side*(20*(1-t)+5*sinf(5*t)),-31+67*t,202-88*t,1.62);
+    }
+    for(let j=0;j<5;j++) bead(side*(9-j),-21+j*7,1.65,207-j*14);
+  }
+  move(0,-27); trace(0,35,124,1.94);
+}
+function bank(group,low,mid,high) {
+  for(let i=0;i<64;i++) {
+    let a=i<20?0:i<47?low:mid, b=i<20?low:i<47?mid:high;
+    let t=i<20?int(i*3.2):i<47?int((i-20)*2.37):(i-47)*4;
+    let r=ramp(a>>16,b>>16,t), g=ramp((a>>8)&255,(b>>8)&255,t);
+    let v=ramp(a&255,b&255,t);
+    colors[group*64+i]=((r>>3)<<11)|((g>>2)<<5)|(v>>3);
+  }
+}
+function fronds(x,y,size,phase) {
+  pose(x,y,0);
+  for(let i=-2;i<=2;i++) {
+    let h=size*(1-.14*fabsf(i)+.13*sinf(4*i+x));
+    let lean=i*size*.175;
+    move(i*1.6,0);
+    let steps=1+int(h*1.25);
+    for(let k=1;k<=steps;k++) {
+      let t=float(k)/steps, curve=t*sinf(phase+x-t*5+i*.63);
+      let a=i*1.6+lean*t*t+size*.113*curve;
+      let width=.72+size*.036*sinf(3.14159*t);
+      trace(a,-h*t,64+40*t+19*cosf(i*2+t*4),width);
+      if(k<steps) spot(x+a-.45*width,y-h*t,1.06,103+42*t);
+    }
+  }
+}
+function habitat(p) {
+  bank(0,0x064346,0x1aded0,0xc2ffe8);
+  bank(1,0x401674,0xff65c5,0xffeedf);
+  bank(2,0x282470,0x9d84ff,0xffdfff);
+  bank(3,0x072e78,0x12cffa,0xc4ffff);
+  ink=3;
+  plankton(p);
+  for(let i=0;i<10;i++) {
+    let t=fmodf(i*.327+2*p/6.2831853,1.);
+    let x=(i<5?42:207)+6*sinf(12*t+i)+4*cosf(3*i);
+    let y=222-217*t, r=1.3+.62*(i%3);
+    let v=108*sinf(t*3.14159);
+    pose(x,y,0); move(r,0);
+    for(let j=1;j<=12;j++) trace(r*cosf(.523599*j),r*sinf(.523599*j),v,.85);
+    spot(x-.55*r,y-.65*r,1.03,1.65*v);
+  }
+  ink=0;
+  fronds(18,226,55,2*p); fronds(52,231,26,2*p);
+  fronds(217,228,65,2*p); fronds(191,230,29,2*p);
+  fronds(143,234,15,2*p);
+  for(let j=0;j<3;j++) {
+    pose(0,0,0); move(0,226+6*j);
+    for(let k=1;k<=48;k++) {
+      let x=5*k,y=226+6*j+3*sinf(x*.049+j*4)+2*sinf(x*.12);
+      trace(x,y,41-7*j,1.15);
+    }
+  }
+  for(let i=0;i<81;i++) {
+    let x=(i*79)%241, y=228+(i*17)%11+3*sinf(x*.06);
+    ink=i%3==0?3:0;
+    spot(x,y,1+(i%4)*.46,60+(i*29)%62);
+  }
+}
+// Project length onto the glass and show the span as the ray banks.
+function fin(dir,span,beat,side) {
+  let gain=side==1?1.:.67;
+  let a0=dir*16, b0=-dir*19;
+  let front0=-3.8*fabsf(span), back0=3.8*fabsf(span);
+  for(let k=1;k<=38;k++) {
+    let u=k/38., w=1-u, wave=beat-2.2*u;
+    let height=21*u*sinf(wave)+side*u*(5+4*span);
+    let sweep=-19*u*u+side*4*u;
+    let across=side*42*u*span*(1-.14*sinf(wave)*sinf(wave));
+    let a=dir*(sweep+16*w*(1+u))+across;
+    let b=dir*(sweep-19*w*w)+across;
+    let depth=3.8*fabsf(span)*w*(1+u);
+    let front=height-depth, back=height+depth;
+    move(a,front); trace(b,back,gain*(78+31*u),1.21);
+    move(a0,front0); trace(a,front,gain*(218+26*u),1.43);
+    move(b0,back0); trace(b,back,gain*163,1.23);
+    if(k%6==0 && k<32) bead(.71*a+.29*b,height-.42*depth,1.12,gain*209);
+    a0=a; b0=b; front0=front; back0=back;
+  }
+}
+function glider(p) {
+  let vx=cosf(p), vz=.38*sinf(p);
+  let norm=sqrtf(vx*vx+vz*vz), dir=vx/norm, span=vz/norm;
+  let beat=4*p+2.9;
+  pose(120+66*sinf(p),151+11*sinf(2*p+.15)+3*sinf(beat),.13*cosf(2*p)*dir);
+  move(-21*dir,1);
+  for(let j=1;j<=28;j++) {
+    let t=j/28., lag=p-.57*t;
+    let dx=cosf(lag), dz=.38*sinf(lag);
+    let tail=dx/sqrtf(dx*dx+dz*dz);
+    trace(-21*dir-36*t*tail,1+t*(7+6*sinf(beat-5*t)),184-65*t,1.54-.55*t);
+  }
+  fin(dir,span,beat,-1);
+  // Low domed back, narrow luminous belly and rolled cephalic fins.
+  let half=sqrtf(23*23*dir*dir+11*11*span*span);
+  for(let i=-26;i<=26;i++) {
+    let t=i/26., r=sqrtf(1-t*t), x=half*t;
+    let y=-6.6*r*(1+.66*t*dir), base=4.2*r*(1+.7*t*dir);
+    move(x,y); trace(x,base,139+16*t*dir,1.2);
+    spot(ox+x*co-y*si,oy+x*si+y*co,1.24,208);
+    spot(ox+x*co-base*si,oy+x*si+base*co,1.37,249);
+  }
+  fin(dir,span,beat,1);
+  for(let i=-1;i<=1;i+=2) {
+    let x=18*dir+i*7*span;
+    move(x,-1+i*.8); trace(x+7*dir+i*2*span,-2+i*1.7,198,1.89);
+    trace(x+10*dir+i*span,-5+i*1.9,229,1.36);
+    bead(x-2*dir,-4+i*.55,1.95,255);
+  }
+}
+function moon(x,y,s,beat,drift) {
+  let w=s*(18+2.6*cosf(beat)), h=s*(15-1.6*cosf(beat));
+  pose(x,y-3*sinf(beat),.17*cosf(drift));
+  for(let j=-3;j<=3;j++) {
+    let root=w*j*.26, len=s*(38+6*cosf(j*2.4)-j*j);
+    move(root,0);
+    for(let k=1;k<=18;k++) {
+      let t=k/18., wave=beat-5*t+j*1.4;
+      let dx=4*sinf(wave)-8*cosf(drift-1.8*t)+2*sinf(beat-13*t+j);
+      let v=163+37*cosf(wave)-37*t;
+      trace(root+s*t*dx,len*t+1.6*t*sinf(wave),v,j%2==0?1.07:1.39);
+    }
+  }
+  for(let i=-18;i<=18;i++) {
+    let u=i/18., r=sqrtf(1-u*u);
+    move(w*u,-h*r); trace(w*u,2*r,57+36*u*u,1.27);
+  }
+  for(let j=-2;j<=2;j++) {
+    move(0,-h);
+    for(let k=1;k<=15;k++) {
+      let a=k*.10471976;
+      trace(.5*j*w*sinf(a),-h*cosf(a)+(4-j*j)*.62*sinf(a),j*j==4?238:150,j*j==4?1.55:1.06);
+    }
+  }
+  move(-w,0);
+  for(let i=1;i<=36;i++) {
+    let a=i*.08726646;
+    trace(-w*cosf(a),(2.8+cosf(12*a))*sinf(a),245,1.32);
+    if(i%6==3) bead(-w*cosf(a),-3*sinf(a),1.28,225);
+  }
+}
+function tank(p) {
+  habitat(p);
+  ink=2; moon(172+28*sinf(p+.9),72+12*sinf(2*p+1),.79,5*p+1,2*p+.9);
+  ink=1; moon(68+30*sinf(p-.35),51+13*sinf(2*p),1.06,4*p,2*p-.35);
+  ink=3; glider(p);
+}
+function render(ray,cycle) {
+  erase();
+  let p=cycle*6.2831853;
+  if(ray==2) { tank(p); return; }
+  ink=-1; palette(ray);
+  plankton(p);
+  if(ray) manta(p); else jelly(p);
+}
+const interval=50;
+const sceneMs=12000;
+const mode=3;
+
+const $=q=>document.querySelector(q), ctx=$('canvas').getContext('2d'), pixels=ctx.createImageData(240,240);
+const slider=$('input'), pause=$('#pause'), zoom=$('#zoom'), buttons=[...document.querySelectorAll('nav button')];
+let selected=mode, ray=mode===2?1:0, time=0, running=true, last=performance.now();
+slider.max=sceneMs-1;
+function draw(){
+  render(ray,time/sceneMs);
+  for(let i=0,j=0;i<light.length;i++){
+    let c=colors[light[i]];
+    pixels.data[j++]=(c>>11)*255/31;pixels.data[j++]=((c>>5)&63)*255/63;
+    pixels.data[j++]=(c&31)*255/31;pixels.data[j++]=255;
+  }
+  ctx.putImageData(pixels,0,0);
+  document.body.classList.toggle('ray',ray===1);
+  document.body.classList.toggle('tank',ray===2);
+  $('#animal').textContent=['水母','魔鬼鱼','小鱼缸'][ray];
+  slider.value=time;$('output').value=(time/1000).toFixed(1)+' / '+(sceneMs/1000)+' s';
+}
+function choose(i){
+  selected=i;
+  const next=i?i-1:ray===2?0:ray;
+  if(ray!==next){ray=next;time=0}
+  buttons.forEach(b=>b.setAttribute('aria-pressed',+b.dataset.mode===i));draw();
+}
+buttons.forEach(b=>b.onclick=()=>choose(+b.dataset.mode));
+zoom.onclick=()=>zoom.textContent=document.body.classList.toggle('native')?'2×':'1×';
+pause.onclick=()=>{running=!running;last=performance.now();pause.classList.toggle('still',!running);pause.title=running?'暂停':'播放';pause.setAttribute('aria-label',pause.title)};
+slider.oninput=()=>{time=+slider.value;last=performance.now();draw()};
+function tick(now){
+  if(running && now-last>=interval){
+    time+=now-last;last=now;
+    if(!selected && (Math.floor(time/sceneMs)&1)) ray=1-ray;
+    time%=sceneMs;draw();
+  }
+  requestAnimationFrame(tick);
+}
+choose(mode);requestAnimationFrame(tick);
+</script></html>

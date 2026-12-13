@@ -1,0 +1,10 @@
+/.work/
+/build.ps1
+/build/
+**/build/
+__pycache__/
+*.bin
+*.elf
+*.map
+.env
+.env.*
