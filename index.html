@@ -264,9 +264,42 @@ function bubbles(p,nearLayer) {
     spot(x+.46*r,y+.77*ry,.97,fade*134);
   }
 }
+function nestX(n) { return n==0?72.:165.; }
+function nestY(n) { return n==0?229.:226.; }
+// Short foreground tentacles can cross bright white stripes, unlike peak blending.
+function tentacleDot(x,y,radius,shade) {
+  let cx=int(x+.5), cy=int(y+.5);
+  for(let j=cy-2;j<=cy+2;j++) for(let k=cx-2;k<=cx+2;k++) {
+    let r=(x-k)*(x-k)+(y-j)*(y-j);
+    if(r<radius*radius && j>=0 && j<240 && k>=0 && k<240)
+      light[j*240+k]=shade-(r>1.3?2:r>.52?1:0);
+  }
+}
+function anemones(p,front) {
+  // Unused plant shades between the leaves and the clownfish palette.
+  colors[45]=0x3069; colors[46]=0x50cc; colors[47]=0x70f0;
+  colors[48]=0x9952; colors[49]=0xb9d4; colors[50]=0xda77;
+  colors[51]=0xeb39; colors[52]=0xfc1b; colors[53]=0xfd1c; colors[54]=0xfe5e;
+  for(let n=0;n<2;n++) {
+    let cx=nestX(n), cy=nestY(n), flow=current(cx,p);
+    let count=front?4:5;
+    for(let j=-count;j<=count;j++) {
+      let u=float(j)/count, seed=j*2.4+3*n+front;
+      let height=(front?13:22)+3*sinf(seed)-5*u*u;
+      let angle=2*p+seed, sway=3*flow+2*sinf(angle);
+      for(let k=0;k<=20;k++) {
+        let t=k*.05;
+        let x=cx+u*(7+10*t)+t*(sway*t+2.4*sinf(angle-4*t));
+        let y=cy-height*t+t*1.35*cosf(angle+2*t)-2*u*u;
+        let shade=(front?49:47)+int(3*t);
+        tentacleDot(x,y,k==20?1.96:1.7-.51*t,k==20?shade+2:shade);
+      }
+    }
+  }
+}
 function habitat(p) {
   bank(0,0x064346,0x1aded0,0xc2ffe8);
-  bank(1,0x401674,0xff65c5,0xffeedf);
+  bank(1,0x192c57,0x77abdf,0xf4fcff);
   bank(2,0x282470,0x9d84ff,0xffdfff);
   bank(3,0x072e78,0x12cffa,0xc4ffff);
   ink=3;
@@ -292,7 +325,7 @@ function habitat(p) {
   }
   bubbles(p,1);
 }
-// 0,1: jellyfish. 2: ray. 3..5: clownfish. One pursuer per pellet.
+// 0: shark. 1: jellyfish. 2: ray. 3..5: clownfish. One pursuer per pellet.
 const px=new Array(15).fill(0);
 const py=new Array(15).fill(0);
 const fall=new Array(15).fill(0);
@@ -316,8 +349,15 @@ const fishTurn=new Array(3).fill(0);
 const fishVX=new Array(3).fill(0);
 const fishVY=new Array(3).fill(0);
 const tailBeat=new Array(3).fill(0);
+let guest=-1, nest=0;
+let visitIn=0, stay=0;
 let rngState=1;
 let facing=0;
+let sharkYaw=0, sharkSpine=0, sharkTail=0;
+let sharkBeat=0, sharkPitch=0, sharkDrive=0;
+let sharkVX=0, sharkVY=0;
+let sharkSpin=0, sharkArc=0;
+let sharkSide=1;
 const bellClock=new Array(2).fill(0);
 const pursuit=new Array(2).fill(0);
 const bellVX=new Array(2).fill(0);
@@ -337,13 +377,17 @@ function limitTo(x,lo,hi) {
 function startTank(seed) {
   rngState=seed&65535;
   facing=0;
+  sharkYaw=0; sharkSpine=0; sharkTail=0; sharkSide=1;
+  sharkBeat=0; sharkPitch=0; sharkDrive=.6; sharkVX=16; sharkVY=0;
+  sharkSpin=0; sharkArc=0;
   leadFish=0;
+  guest=-1; nest=0; stay=0; visitIn=3+(rngState%40)*.05;
   for(let i=0;i<15;i++) fall[i]=0;
   for(let a=0;a<6;a++) {
     ax[a]=a==0?58:a==1?194:122;
     ay[a]=a==0?51:a==1?82:156;
     phase[a]=between(0,.24);
-    if(a<2) {
+    if(a==1) {
       bellClock[a]=a*2.5+phase[a];
       bellVX[a]=0; bellVY[a]=0; trail[a]=0; pursuit[a]=0;
     }
@@ -365,6 +409,8 @@ function foodCount() {
 }
 function feed() {
   if(foodCount()>10) return 0;
+  if(guest>=0) changeIn[guest]=0;
+  guest=-1; stay=0; visitIn=4+(rngState%35)*.08;
   leadFish=(leadFish+1)%3;
   let n=0;
   // A loose pinch lands near one spot, with a few scattered grains.
@@ -383,6 +429,7 @@ function feed() {
 }
 function reachable(a,i) {
   if(i<0 || fall[i]<=0 || py[i]<0) return 0;
+  if(a==0) return py[i]>12 && py[i]<139;
   if(a>=3) return py[i]>47 && py[i]<215;
   return a==2 ? py[i]>32 && py[i]<201 : py[i]<119;
 }
@@ -415,7 +462,7 @@ function takeBite(a,id,mx,my) {
 }
 function driftBell(a,dt,homeX,homeY) {
   let id=chooseFood(a);
-  let tempo=(a==0?1.91:2.47)*(.62+.38*rate[a]);
+  let tempo=2.47*(.62+.38*rate[a]);
   pursuit[a]+=((id>=0?1.:0.)-pursuit[a])*dt*3.;
   bellClock[a]=fmodf(bellClock[a]+tempo*dt*(1+.23*pursuit[a]),6.2831853);
   let beat=pulseAngle(bellClock[a]);
@@ -424,7 +471,7 @@ function driftBell(a,dt,homeX,homeY) {
   if(id>=0) {
     dx=px[id]-ax[a]; dy=py[id]-7-ay[a];
   } else {
-    // Ease apart when the two bells drift into the same current.
+    // Give the shark room when it passes the bell.
     let gap=ax[a]-ax[1-a];
     if(fabsf(ay[a]-ay[1-a])<35 && fabsf(gap)<48)
       dx+=(gap<0?-1:1)*(48-fabsf(gap));
@@ -493,7 +540,6 @@ function stepFlow(dt) {
     depthShift[a]+=(depthGoal[a]-depthShift[a])*dt*.58;
     phase[a]=fmodf(phase[a]+dt*rate[a]*(a==2?.2617994:.5235988),6.2831853);
   }
-  driftBell(0,dt,70+33*sinf(phase[0]-.35),54+10*sinf(2*phase[0])+depthShift[0]);
   driftBell(1,dt,168+30*sinf(phase[1]+.9),73+11*sinf(2*phase[1]+1)+depthShift[1]);
 }
 function foodLayer() {
@@ -534,10 +580,36 @@ const clownArt=[
 ];
 const waypointX=new Array(3).fill(0);
 const waypointY=new Array(3).fill(0);
+function visitAnemone(dt) {
+  visitIn-=dt;
+  if(guest<0) {
+    if(visitIn>0 || foodCount()>0) return;
+    nest=between(0,1)<.5?0:1;
+    let best=1000;
+    for(let a=3;a<6;a++) {
+      let cost=fabsf(ax[a]-nestX(nest))+fabsf(ay[a]-nestY(nest))+between(0,95);
+      if(cost<best) { best=cost; guest=a; }
+    }
+    stay=0;
+  }
+  if(stay<=0) {
+    if(fabsf(ax[guest]-nestX(nest))<6 && fabsf(ay[guest]-nestY(nest)+12)<4)
+      stay=between(2.4,4.6);
+    return;
+  }
+  stay-=dt;
+  if(stay<=0) {
+    changeIn[guest]=0; guest=-1; stay=0; visitIn=between(7,15);
+  }
+}
 function swimClown(i,dt) {
   let a=i+3, id=chooseFood(a);
   let turn=fishTurn[i];
-  if(changeIn[a]<=0 && id<0) {
+  if(a==guest) {
+    waypointX[i]=nestX(nest)+2.2*sinf(phase[a]*2);
+    waypointY[i]=nestY(nest)-12-1.9*cosf(phase[a]*3);
+    speedGoal[a]=32;
+  } else if(changeIn[a]<=0 && id<0) {
     // Short excursions interspersed with longer crossings of the tank.
     let sign=between(0,1)<.6?-1:1;
     if(turn<0) sign=-sign;
@@ -566,7 +638,7 @@ function swimClown(i,dt) {
   let gain=limitTo(speed/dist,0,id>=0?7.:2.);
   let drive=limitTo(turn*face,0,1);
   let vx=dx*gain*drive, vy=dy*gain;
-  if(id<0) {
+  if(id<0 && a!=guest) {
     vy+=5*sinf(phase[a]*3+i)+7*(1-drive);
     if(sparkle[a]>.18) { vx=0; vy=0; }
   }
@@ -608,6 +680,137 @@ function school() {
   colors[58]=0xfd65; colors[59]=0xffdc; colors[60]=0xffff;
   for(let a=3;a<6;a++) clownfish(a);
 }
+function swimShark(dt) {
+  let previous=target[0], id=chooseFood(0);
+  let x=ax[0], y=ay[0], p=phase[0];
+  // Leave space for the glide into the bend, even during a fast stroke.
+  let lead=limitTo(fabsf(sharkVX)*1.19,14,36);
+  let dir=sharkSide;
+  let ty=55+14*sinf(p-.6)+6*sinf(2*p)+.64*depthShift[0];
+  if(id>=0) {
+    let gap=px[id]-x;
+    // Keep the chosen approach while the pellet drifts past the snout.
+    if(id!=previous && fabsf(gap)>12) dir=gap>0?1:-1;
+    if(px[id]<70) dir=-1;
+    if(px[id]>170) dir=1;
+    ty=limitTo(py[id]+.14*fall[id]-2,27,134);
+  } else {
+    if(x>188-lead) dir=-1;
+    if(x<52+lead) dir=1;
+    let nearBell=limitTo((80-fabsf(x-ax[1]))/45,0,1);
+    ty-=nearBell*limitTo(ty+30-ay[1],0,22);
+  }
+  if(dir!=sharkSide) {
+    // Reversing mid-bend must not flip the tail to the other side.
+    if(sinf(sharkYaw)<.05) sharkArc=y<56?1.:-1.;
+    sharkSide=dir;
+  }
+  // Ease into the turn and brake before the new heading. Keep angular momentum
+  // if a feeding target interrupts a patrol turn.
+  let goal=dir>0?0:3.14159265;
+  let turnRate=id>=0?2.64:1.32+.24*sharkDrive;
+  let desired=limitTo((goal-sharkYaw)*(id>=0?3.6:2.2),-turnRate,turnRate);
+  sharkSpin+=(desired-sharkSpin)*dt*(id>=0?8.:5.6);
+  sharkYaw=limitTo(sharkYaw+dt*sharkSpin,0,3.14159265);
+  sharkSpine+=(sharkYaw-sharkSpine)*dt*4.6;
+  sharkTail+=(sharkSpine-sharkTail)*dt*3.7;
+  let d=cosf(sharkYaw), bank=sinf(sharkYaw);
+  let drive=.5+.5*sinf(3*p+.4*sinf(p));
+  sharkDrive+=((id>=0?1.:drive*drive)-sharkDrive)*dt*3;
+  let vx=d*(14+10*sharkDrive)*rate[0]*(1-.17*bank);
+  let vy=limitTo((ty-y)*(id>=0?4.3:1.2),-32,32);
+  if(id>=0) {
+    let approach=limitTo(dir*d,0,1);
+    let chase=limitTo((px[id]-26*dir-x)*3,-48,48);
+    vx=vx*(1-approach)+chase*approach;
+  } else {
+    vy=vy*(1-.86*bank)+sharkArc*15*bank;
+  }
+  let response=dt*(id>=0?6.:2.5);
+  sharkVX+=(vx-sharkVX)*response;
+  sharkVY+=(vy-sharkVY)*response;
+  ax[0]=limitTo(x+dt*sharkVX,45,195); ay[0]=limitTo(y+dt*sharkVY,27,135);
+  sharkPitch+=(limitTo(sharkVY*.016,-.29,.29)-sharkPitch)*dt*4;
+  sharkBeat=fmodf(sharkBeat+dt*(2.35+2.75*sharkDrive+.024*fabsf(sharkVX)),6.2831853);
+  if(id>=0 && dir*d>.9) {
+    let tilt=d*sharkPitch+.12*(cosf(sharkSpine)-d), snout=26*d;
+    takeBite(0,id,ax[0]+snout*cosf(tilt)-2*sinf(tilt),ay[0]+2*cosf(tilt)+snout*sinf(tilt));
+  }
+}
+
+// Project each curved pectoral separately so the far fin slips behind the belly.
+function sharkFin(d,span,beat,side) {
+  let lift=3*sinf(beat-.6)+side*5*span;
+  let power=148+73*side*d;
+  let prevX=9*d, prevY=2;
+  for(let j=1;j<=18;j++) {
+    let t=j/18., w=1-t;
+    let x=d*(9-14*t-9*t*t)+side*span*(4+17*t);
+    let y=2+(6+5*side*d)*t+lift*t*t+2*sinf(3.14159*t);
+    move(x,y); trace(x-10*d*w*w,y+1.8*w,power*.52,1.23);
+    move(prevX,prevY); trace(x,y,power,1.26);
+    prevX=x; prevY=y;
+  }
+}
+function shark() {
+  let d=cosf(sharkYaw), span=sinf(sharkYaw), mid=cosf(sharkSpine), end=cosf(sharkTail);
+  let beat=sharkBeat, amp=2.1+3.8*sharkDrive;
+  let bend=5*(mid-d)+3*(end-mid)-6*span*sharkArc;
+  let rootX=-14*(mid+end), rootY=amp*sinf(beat-3.2)+bend;
+  let tailLight=1-.56*span*span;
+  pose(ax[0],ay[0],d*sharkPitch+.12*(mid-d));
+  // The fork flexes a little later than the narrow tail stock.
+  for(let s=-1;s<=1;s+=2) {
+    let x0=rootX, y0=rootY;
+    let sweep=(s<0?15:10)+2.2*sinf(beat-4);
+    for(let j=1;j<=17;j++) {
+      let t=j/17.;
+      let x=rootX-end*t*(sweep+4*(1-t));
+      let y=rootY+t*(s<0?-15:10)+t*2.2*sinf(beat-4.3);
+      move(x,y); trace(x+end*16*t*(1-t),y+s*(1-t),124*tailLight,1.24);
+      move(x0,y0); trace(x,y,(200-36*t)*tailLight,1.22);
+      x0=x; y0=y;
+    }
+  }
+  // A swept dorsal with a concave trailing edge.
+  for(let j=0;j<=14;j++) {
+    let t=j/14., x=mid*(4-9*t-8*t*t)-2*span, y=-5-12*t;
+    move(x,y); trace(x-mid*(13+8*t)*(1-t),y,89+45*t,1.13);
+    bead(x,y,1.24,205);
+  }
+  // The travelling wave grows along the rear half, leaving the head steady.
+  let lastTop=0, lastBase=0, last=0;
+  for(let i=-28;i<=33;i++) {
+    let t=i<0?-i/28.:0, u=i>0?i/33.:0;
+    let x=i<0?i*(mid+.5*t*(end-mid)):i*(d+.5*(mid-d)*(1-u)*(1-u));
+    let center=t*t*(amp*sinf(beat-3.2*t)+bend)-.65*u*u+2*span*sharkArc*u;
+    let h=i<0?1.1+5.4*(1-t)*(1-t*t):6.5*(1-u*u*u);
+    let top=center-h, base=center+.77*h;
+    move(x,top); trace(x,center,62+33*u,1.12); trace(x,base,105+25*u,1.14);
+    if(i>-28) {
+      move(last,lastTop); trace(x,top,172+51*u,1.2);
+      move(last,lastBase); trace(x,base,149+49*u,1.12);
+    }
+    last=x; lastTop=top; lastBase=base;
+  }
+  // Foreshortened cheeks widen progressively, without a separate frontal sprite.
+  let face=18*d, width=8*span;
+  for(let j=-9;j<=9;j++) {
+    let t=j/9., h=5.8*sqrtf(1-t*t);
+    move(face+width*t,-h); trace(face+width*t,.8*h,112*span,1.16);
+  }
+  for(let s=-1;s<=1;s+=2) {
+    sharkFin(mid,span,beat,s);
+    let eye=21*d+s*.77*width, power=207+48*s*d;
+    move(eye-2*d,-2.65); trace(eye+d,-1.8,power,1.12);
+    bead(eye,-2,1.21,power);
+    move(26*d,2.3); trace(24*d+s*.68*width,1.7,186,1.03);
+  }
+  for(let j=0;j<3;j++) {
+    let x=(10+2.55*j)*d;
+    move(x,-2.6); trace(x-1.25*d,.8,158*d*d,1.);
+  }
+}
 // Ease into each turn without discontinuities at the loop boundary.
 function heading(q) {
   return q-.29*sinf(2*q)+.08*sinf(q+.45);
@@ -646,10 +849,12 @@ function course(p) {
 }
 function stepTank(dt) {
   stepFlow(dt);
+  swimShark(dt);
   let p=phase[2], q=course(p), stroke=strokeAngle(p);
   let beat=stroke-.35*sinf(stroke-1.6);
   let y=149+13*sinf(2*q+.27)+7*cosf(q+.6)+2*sinf(beat-1.7);
   forage(2,dt,120+65*sinf(q),y+depthShift[2],heading(q+.065));
+  visitAnemone(dt);
   for(let i=0;i<3;i++) swimClown((leadFish+i)%3,dt);
 }
 function glider(p) {
@@ -734,9 +939,11 @@ function tank(orbit) {
   let p=fmodf(2*orbit,6.2831853);
   habitat(p);
   ink=2; moon(1,.79);
-  ink=1; moon(0,1.06);
+  ink=1; shark();
   ink=3; glider(phase[2]);
+  anemones(p,0);
   school();
+  anemones(p,1);
   foodLayer();
 }
 function render(ray,cycle) {

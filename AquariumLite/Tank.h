@@ -48,9 +48,11 @@ inline void tank(float orbit) {
   float p=fmodf(2*orbit,6.2831853f);
   habitat(p);
   ink=2; moon(1,.79f);
-  ink=1; moon(0,1.06f);
+  ink=1; shark();
   ink=3; glider(phase[2]);
+  anemones(p,0);
   school();
+  anemones(p,1);
   foodLayer();
 }
 }

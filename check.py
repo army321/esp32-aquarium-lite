@@ -40,6 +40,34 @@ with sync_playwright() as p:
             for i,k in enumerate([0,30,60,90,105,120,135,150,210,240,330,360]):
                 turns.paste(frames[k],(240*(i%4),240*(i//4)))
             turns.save(work/'turns.png')
+            assert page.evaluate('''()=>{
+                startTank(41);
+                let prev=0, turns=0;
+                for(let j=0;j<600;j++) {
+                    const yaw=sharkYaw, x=ax[0], y=ay[0];
+                    stepTank(.05);
+                    const step=sharkYaw-yaw;
+                    if(Math.abs(step-prev)>.03 || Math.hypot(ax[0]-x,ay[0]-y)<.1) return false;
+                    if((yaw>Math.PI/2)!==(sharkYaw>Math.PI/2)) turns++;
+                    prev=step;
+                }
+                return turns>=2;
+            }''')
+            assert page.evaluate('''()=>{
+                for(const interrupt of [false,true]) {
+                    startTank(41);
+                    for(let j=0;j<400 && stay<=0;j++) stepTank(.05);
+                    if(guest<3 || stay<=0 || Math.abs(ax[guest]-nestX(nest))>7) return false;
+                    if(interrupt) {
+                        if(feed()!==5 || guest!==-1 || stay!==0) return false;
+                    } else {
+                        for(let j=0;j<100;j++) stepTank(.05);
+                        if(guest!==-1) return false;
+                    }
+                }
+                startTank(41);
+                return true;
+            }''')
         if name=='tank' or not (root/(name+'.gif')).exists():
             frames[0].save(root/(name+'.gif'),save_all=True,append_images=frames[1:],loop=0,duration=50,optimize=False)
     sheet.save(work/'motion.png')

@@ -9,7 +9,7 @@ let ox,oy,co,si,lastX,lastY,ink;
 const {sin:sinf,cos:cosf,abs:fabsf,sqrt:sqrtf,trunc:int,acos:acosf,atan2:atan2f}=Math;
 const fmodf=(x,y)=>x%y, float=Number, erase=()=>light.fill(0);
 '''
-for name in ['Light', 'Jelly', 'Manta', 'Habitat', 'Feeding', 'Clown', 'Glider', 'Tank', 'Render']:
+for name in ['Light', 'Jelly', 'Manta', 'Habitat', 'Feeding', 'Clown', 'Shark', 'Glider', 'Tank', 'Render']:
     code = (sketch / (name+'.h')).read_text().split('// shared\n')[1].rstrip()[:-1]
     if name=='Clown':
         code = re.sub(r'static const char clownArt\[\]\[20\]=\{(.*?)\};',r'const clownArt=[\1];',code,flags=re.S)

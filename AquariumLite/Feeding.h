@@ -2,7 +2,7 @@
 #include "Light.h"
 namespace tide {
 // shared
-// 0,1: jellyfish. 2: ray. 3..5: clownfish. One pursuer per pellet.
+// 0: shark. 1: jellyfish. 2: ray. 3..5: clownfish. One pursuer per pellet.
 static float px[15];
 static float py[15];
 static float fall[15];
@@ -26,8 +26,15 @@ static float fishTurn[3];
 static float fishVX[3];
 static float fishVY[3];
 static float tailBeat[3];
+static int guest=-1, nest=0;
+static float visitIn=0, stay=0;
 static int rngState=1;
 static float facing=0;
+static float sharkYaw=0, sharkSpine=0, sharkTail=0;
+static float sharkBeat=0, sharkPitch=0, sharkDrive=0;
+static float sharkVX=0, sharkVY=0;
+static float sharkSpin=0, sharkArc=0;
+static int sharkSide=1;
 static float bellClock[2];
 static float pursuit[2];
 static float bellVX[2];
@@ -47,13 +54,17 @@ inline float limitTo(float x,float lo,float hi) {
 inline void startTank(int seed) {
   rngState=seed&65535;
   facing=0;
+  sharkYaw=0; sharkSpine=0; sharkTail=0; sharkSide=1;
+  sharkBeat=0; sharkPitch=0; sharkDrive=.6f; sharkVX=16; sharkVY=0;
+  sharkSpin=0; sharkArc=0;
   leadFish=0;
+  guest=-1; nest=0; stay=0; visitIn=3+(rngState%40)*.05f;
   for(int i=0;i<15;i++) fall[i]=0;
   for(int a=0;a<6;a++) {
     ax[a]=a==0?58:a==1?194:122;
     ay[a]=a==0?51:a==1?82:156;
     phase[a]=between(0,.24f);
-    if(a<2) {
+    if(a==1) {
       bellClock[a]=a*2.5f+phase[a];
       bellVX[a]=0; bellVY[a]=0; trail[a]=0; pursuit[a]=0;
     }
@@ -75,6 +86,8 @@ inline int foodCount() {
 }
 inline int feed() {
   if(foodCount()>10) return 0;
+  if(guest>=0) changeIn[guest]=0;
+  guest=-1; stay=0; visitIn=4+(rngState%35)*.08f;
   leadFish=(leadFish+1)%3;
   int n=0;
   // A loose pinch lands near one spot, with a few scattered grains.
@@ -93,6 +106,7 @@ inline int feed() {
 }
 inline int reachable(int a,int i) {
   if(i<0 || fall[i]<=0 || py[i]<0) return 0;
+  if(a==0) return py[i]>12 && py[i]<139;
   if(a>=3) return py[i]>47 && py[i]<215;
   return a==2 ? py[i]>32 && py[i]<201 : py[i]<119;
 }
@@ -125,7 +139,7 @@ inline void takeBite(int a,int id,float mx,float my) {
 }
 inline void driftBell(int a,float dt,float homeX,float homeY) {
   int id=chooseFood(a);
-  float tempo=(a==0?1.91f:2.47f)*(.62f+.38f*rate[a]);
+  float tempo=2.47f*(.62f+.38f*rate[a]);
   pursuit[a]+=((id>=0?1.f:0.f)-pursuit[a])*dt*3.f;
   bellClock[a]=fmodf(bellClock[a]+tempo*dt*(1+.23f*pursuit[a]),6.2831853f);
   float beat=pulseAngle(bellClock[a]);
@@ -134,7 +148,7 @@ inline void driftBell(int a,float dt,float homeX,float homeY) {
   if(id>=0) {
     dx=px[id]-ax[a]; dy=py[id]-7-ay[a];
   } else {
-    // Ease apart when the two bells drift into the same current.
+    // Give the shark room when it passes the bell.
     float gap=ax[a]-ax[1-a];
     if(fabsf(ay[a]-ay[1-a])<35 && fabsf(gap)<48)
       dx+=(gap<0?-1:1)*(48-fabsf(gap));
@@ -203,7 +217,6 @@ inline void stepFlow(float dt) {
     depthShift[a]+=(depthGoal[a]-depthShift[a])*dt*.58f;
     phase[a]=fmodf(phase[a]+dt*rate[a]*(a==2?.2617994f:.5235988f),6.2831853f);
   }
-  driftBell(0,dt,70+33*sinf(phase[0]-.35f),54+10*sinf(2*phase[0])+depthShift[0]);
   driftBell(1,dt,168+30*sinf(phase[1]+.9f),73+11*sinf(2*phase[1]+1)+depthShift[1]);
 }
 inline void foodLayer() {

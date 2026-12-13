@@ -1,6 +1,7 @@
 #pragma once
 #include "Feeding.h"
 #include "Clown.h"
+#include "Shark.h"
 namespace tide {
 // shared
 // Ease into each turn without discontinuities at the loop boundary.
@@ -41,10 +42,12 @@ inline float course(float p) {
 }
 inline void stepTank(float dt) {
   stepFlow(dt);
+  swimShark(dt);
   float p=phase[2], q=course(p), stroke=strokeAngle(p);
   float beat=stroke-.35f*sinf(stroke-1.6f);
   float y=149+13*sinf(2*q+.27f)+7*cosf(q+.6f)+2*sinf(beat-1.7f);
   forage(2,dt,120+65*sinf(q),y+depthShift[2],heading(q+.065f));
+  visitAnemone(dt);
   for(int i=0;i<3;i++) swimClown((leadFish+i)%3,dt);
 }
 inline void glider(float p) {

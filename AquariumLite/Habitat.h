@@ -70,9 +70,42 @@ inline void bubbles(float p,int nearLayer) {
     spot(x+.46f*r,y+.77f*ry,.97f,fade*134);
   }
 }
+inline float nestX(int n) { return n==0?72.f:165.f; }
+inline float nestY(int n) { return n==0?229.f:226.f; }
+// Short foreground tentacles can cross bright white stripes, unlike peak blending.
+inline void tentacleDot(float x,float y,float radius,int shade) {
+  int cx=int(x+.5f), cy=int(y+.5f);
+  for(int j=cy-2;j<=cy+2;j++) for(int k=cx-2;k<=cx+2;k++) {
+    float r=(x-k)*(x-k)+(y-j)*(y-j);
+    if(r<radius*radius && j>=0 && j<240 && k>=0 && k<240)
+      light[j*240+k]=shade-(r>1.3f?2:r>.52f?1:0);
+  }
+}
+inline void anemones(float p,int front) {
+  // Unused plant shades between the leaves and the clownfish palette.
+  colors[45]=0x3069; colors[46]=0x50cc; colors[47]=0x70f0;
+  colors[48]=0x9952; colors[49]=0xb9d4; colors[50]=0xda77;
+  colors[51]=0xeb39; colors[52]=0xfc1b; colors[53]=0xfd1c; colors[54]=0xfe5e;
+  for(int n=0;n<2;n++) {
+    float cx=nestX(n), cy=nestY(n), flow=current(cx,p);
+    int count=front?4:5;
+    for(int j=-count;j<=count;j++) {
+      float u=float(j)/count, seed=j*2.4f+3*n+front;
+      float height=(front?13:22)+3*sinf(seed)-5*u*u;
+      float angle=2*p+seed, sway=3*flow+2*sinf(angle);
+      for(int k=0;k<=20;k++) {
+        float t=k*.05f;
+        float x=cx+u*(7+10*t)+t*(sway*t+2.4f*sinf(angle-4*t));
+        float y=cy-height*t+t*1.35f*cosf(angle+2*t)-2*u*u;
+        int shade=(front?49:47)+int(3*t);
+        tentacleDot(x,y,k==20?1.96f:1.7f-.51f*t,k==20?shade+2:shade);
+      }
+    }
+  }
+}
 inline void habitat(float p) {
   bank(0,0x064346,0x1aded0,0xc2ffe8);
-  bank(1,0x401674,0xff65c5,0xffeedf);
+  bank(1,0x192c57,0x77abdf,0xf4fcff);
   bank(2,0x282470,0x9d84ff,0xffdfff);
   bank(3,0x072e78,0x12cffa,0xc4ffff);
   ink=3;

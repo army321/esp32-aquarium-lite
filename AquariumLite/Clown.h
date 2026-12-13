@@ -1,5 +1,6 @@
 #pragma once
 #include "Feeding.h"
+#include "Habitat.h"
 namespace tide {
 // shared
 // A single 19 x 11 sprite, facing right. The tail moves independently.
@@ -18,10 +19,36 @@ static const char clownArt[][20]={
 };
 static float waypointX[3];
 static float waypointY[3];
+inline void visitAnemone(float dt) {
+  visitIn-=dt;
+  if(guest<0) {
+    if(visitIn>0 || foodCount()>0) return;
+    nest=between(0,1)<.5f?0:1;
+    float best=1000;
+    for(int a=3;a<6;a++) {
+      float cost=fabsf(ax[a]-nestX(nest))+fabsf(ay[a]-nestY(nest))+between(0,95);
+      if(cost<best) { best=cost; guest=a; }
+    }
+    stay=0;
+  }
+  if(stay<=0) {
+    if(fabsf(ax[guest]-nestX(nest))<6 && fabsf(ay[guest]-nestY(nest)+12)<4)
+      stay=between(2.4f,4.6f);
+    return;
+  }
+  stay-=dt;
+  if(stay<=0) {
+    changeIn[guest]=0; guest=-1; stay=0; visitIn=between(7,15);
+  }
+}
 inline void swimClown(int i,float dt) {
   int a=i+3, id=chooseFood(a);
   float turn=fishTurn[i];
-  if(changeIn[a]<=0 && id<0) {
+  if(a==guest) {
+    waypointX[i]=nestX(nest)+2.2f*sinf(phase[a]*2);
+    waypointY[i]=nestY(nest)-12-1.9f*cosf(phase[a]*3);
+    speedGoal[a]=32;
+  } else if(changeIn[a]<=0 && id<0) {
     // Short excursions interspersed with longer crossings of the tank.
     float sign=between(0,1)<.6f?-1:1;
     if(turn<0) sign=-sign;
@@ -50,7 +77,7 @@ inline void swimClown(int i,float dt) {
   float gain=limitTo(speed/dist,0,id>=0?7.f:2.f);
   float drive=limitTo(turn*face,0,1);
   float vx=dx*gain*drive, vy=dy*gain;
-  if(id<0) {
+  if(id<0 && a!=guest) {
     vy+=5*sinf(phase[a]*3+i)+7*(1-drive);
     if(sparkle[a]>.18f) { vx=0; vy=0; }
   }
