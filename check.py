@@ -20,23 +20,42 @@ with sync_playwright() as p:
         page.locator(f'[data-mode="{animal+1}"]').click()
         assert page.evaluate('ray')==animal
         frames=[]
-        for k in range(0,240,20):
-            batch=page.evaluate('''k=>Array.from({length:20},(_,j)=>{time=(k+j)*50;draw();return ctx.canvas.toDataURL().split(',')[1]})''',k)
+        count=480 if name=='tank' else 240
+        assert page.evaluate('period')==count*50
+        if name=='tank':
+            page.evaluate('startTank(41)')
+        for k in range(0,count,20):
+            batch=page.evaluate('''k=>Array.from({length:20},(_,j)=>{
+                time=(k+j)*50;
+                if(ray===2){if(time===500 || time===12500) feed(); stepTank(.05)}
+                draw();return ctx.canvas.toDataURL().split(',')[1]})''',k)
             frames.extend(Image.open(io.BytesIO(base64.b64decode(s))).convert('RGB') for s in batch)
         bounds=[f.convert('L').point(lambda x:255 if x>43 else 0).getbbox() for f in frames]
         print(name,'bounds',min(t[0] for t in bounds),min(t[1] for t in bounds),max(t[2] for t in bounds),max(t[3] for t in bounds))
-        assert len(set(hash(f.tobytes()) for f in frames))==240
+        assert len(set(hash(f.tobytes()) for f in frames))==count
         for i,k in enumerate([0,34,60,158]): sheet.paste(frames[k],(240*i,240*animal))
         if name=='tank':
+            assert page.evaluate('meals.every(n=>n>0) && foodCount()===0')
             turns=Image.new('RGB',(960,720))
-            for i,k in enumerate([0,14,30,47,54,60,67,75,90,120,164,180]):
+            for i,k in enumerate([0,30,60,90,105,120,135,150,210,240,330,360]):
                 turns.paste(frames[k],(240*(i%4),240*(i//4)))
             turns.save(work/'turns.png')
         if name=='tank' or not (root/(name+'.gif')).exists():
             frames[0].save(root/(name+'.gif'),save_all=True,append_images=frames[1:],loop=0,duration=50,optimize=False)
     sheet.save(work/'motion.png')
     page.set_viewport_size(dict(width=360,height=740))
+    page.locator('#feed').click()
+    assert page.evaluate('foodCount()===5 && running')
+    page.keyboard.press('f')
+    page.locator('canvas').click()
+    assert page.evaluate('foodCount()===15 && feed()===0')
+    assert page.locator('#feed').is_disabled()
+    page.locator('#pause').click()
+    page.evaluate('for(let j=0;j<16;j++) stepTank(.05);draw()')
     page.screenshot(path=work/'mobile.png')
+    assert page.evaluate('document.documentElement.scrollWidth<=360')
+    assert page.evaluate('''()=>{for(let j=0;j<400;j++) stepTank(.05);draw();return foodCount()===0}''')
+    assert page.locator('#feed').is_enabled()
     page.locator('#zoom').click()
     assert page.locator('canvas').bounding_box()['width']==240
     page.locator('[data-mode="0"]').click()
@@ -44,7 +63,7 @@ with sync_playwright() as p:
     page.locator('#pause').click()
     page.wait_for_function('ray===1 && time>50',timeout=1800)
     page.locator('[data-mode="3"]').click()
-    page.evaluate('time=11990')
+    page.evaluate('time=23990')
     page.wait_for_function('ray===2 && time>50 && time<1000',timeout=1800)
     assert not errors,errors
     b.close()

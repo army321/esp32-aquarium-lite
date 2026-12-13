@@ -11,20 +11,63 @@ inline void bank(int group,int low,int mid,int high) {
     colors[group*64+i]=((r>>3)<<11)|((g>>2)<<5)|(v>>3);
   }
 }
-inline void fronds(float x,float y,float size,float phase) {
+// The same travelling current bends the leaves and carries bubbles sideways.
+inline float current(float x,float p) {
+  return .72f*sinf(p*2-x*.025f)+.28f*sinf(p*3+x*.043f);
+}
+inline void fronds(float x,float y,float size,float p,float intensity) {
   pose(x,y,0);
+  float flow=current(x,p), back=intensity<.6f?1.f:0.f;
   for(int i=-2;i<=2;i++) {
     float h=size*(1-.14f*fabsf(i)+.13f*sinf(4*i+x));
-    float lean=i*size*.175f;
+    float lean=i*size*.175f, phase=2*p-x*.025f+i*.55f;
+    float edge=i*1.6f-.3f, prevY=0;
     move(i*1.6f,0);
-    int steps=1+int(h*1.25f);
+    int steps=1+int(h*.62f);
     for(int k=1;k<=steps;k++) {
-      float t=float(k)/steps, curve=t*sinf(phase+x-t*5+i*.63f);
-      float a=i*1.6f+lean*t*t+size*.113f*curve;
-      float width=.72f+size*.036f*sinf(3.14159f*t);
-      trace(a,-h*t,64+40*t+19*cosf(i*2+t*4),width);
-      if(k<steps) spot(x+a-.45f*width,y-h*t,1.06f,103+42*t);
+      float t=float(k)/steps, ripple=sinf(phase-t*5.2f);
+      float bend=.14f*flow*t*t+.11f*ripple*t+.042f*t*t*sinf(4*p-7*t+i);
+      float a=i*1.6f+lean*t*t+size*bend;
+      float b=-h*t+size*bend*bend*.64f;
+      float width=.66f+size*(.036f-.018f*back)*sinf(3.14159f*t);
+      trace(a,b,intensity*(68+46*t+16*ripple),width);
+      if(!back) {
+        move(edge,prevY);
+        edge=a-.5f*width; prevY=b;
+        trace(edge,b,intensity*(99+49*t+18*ripple),1.08f);
+        move(a,b);
+      }
     }
+  }
+}
+inline void bubbles(float p,int nearLayer) {
+  ink=3;
+  int count=nearLayer?8:14;
+  for(int i=0;i<count;i++) {
+    float seed=i*2.39996f+nearLayer;
+    float source=nearLayer?(i<4?32.f:207.f):16.f+(i*83)%208;
+    float speed=nearLayer?(i%3==0?3.f:2.f):1.f;
+    float offset=nearLayer?.28f*int(i/2)+.054f*(i%2):i*.381966f;
+    float u=fmodf(offset+speed*p/6.2831853f,1.f);
+    float t=u*(.84f+.16f*u);
+    float x=source+4*cosf(seed)+6*sinf(seed+13*t)+9*t*current(source,p);
+    float y=221-224*t;
+    float fade=1-(1-u)*(1-u)*(1-u)*(1-u);
+    fade=(fade*3<1?fade*3:1)*((1-u)*9<1?(1-u)*9:1);
+    float r=(nearLayer?2.65f+.62f*(i%3):1.15f+.34f*(i%3))*(.82f+.32f*t);
+    if(!nearLayer) {
+      spot(x,y,r,fade*(52+13*sinf(3*p+seed)));
+      spot(x-.4f*r,y-.4f*r,.96f,fade*99);
+      continue;
+    }
+    float ry=r*(.94f+.085f*sinf(6*p+seed));
+    pose(x,y,0); move(r,0);
+    for(int j=1;j<=16;j++) {
+      float angle=.39269908f*j, sn=sinf(angle), cs=cosf(angle);
+      trace(r*cs,ry*sn,fade*(96-30*(sn+cs)),.97f);
+    }
+    spot(x-.58f*r,y-.68f*ry,1.28f,fade*214);
+    spot(x+.46f*r,y+.77f*ry,.97f,fade*134);
   }
 }
 inline void habitat(float p) {
@@ -34,19 +77,13 @@ inline void habitat(float p) {
   bank(3,0x072e78,0x12cffa,0xc4ffff);
   ink=3;
   plankton(p);
-  for(int i=0;i<10;i++) {
-    float t=fmodf(i*.327f+2*p/6.2831853f,1.f);
-    float x=(i<5?42:207)+6*sinf(12*t+i)+4*cosf(3*i);
-    float y=222-217*t, r=1.3f+.62f*(i%3);
-    float v=108*sinf(t*3.14159f);
-    pose(x,y,0); move(r,0);
-    for(int j=1;j<=12;j++) trace(r*cosf(.523599f*j),r*sinf(.523599f*j),v,.85f);
-    spot(x-.55f*r,y-.65f*r,1.03f,1.65f*v);
-  }
+  bubbles(p,0);
+  fronds(32,225,74,p,.44f); fronds(78,226,29,p,.35f);
+  fronds(157,227,34,p,.36f); fronds(199,223,69,p,.45f);
   ink=0;
-  fronds(18,226,55,2*p); fronds(52,231,26,2*p);
-  fronds(217,228,65,2*p); fronds(191,230,29,2*p);
-  fronds(143,234,15,2*p);
+  fronds(18,226,55,p,1); fronds(52,231,26,p,.87f);
+  fronds(219,228,65,p,1); fronds(185,230,30,p,.92f);
+  fronds(132,234,16,p,.83f);
   for(int j=0;j<3;j++) {
     pose(0,0,0); move(0,226+6*j);
     for(int k=1;k<=48;k++) {
@@ -59,5 +96,6 @@ inline void habitat(float p) {
     ink=i%3==0?3:0;
     spot(x,y,1+(i%4)*.46f,60+(i*29)%62);
   }
+  bubbles(p,1);
 }
 }
