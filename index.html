@@ -51,7 +51,11 @@ function spot(x,y,radius,power) {
     for(let i=l<0?0:l; i<=r && i<240; ++i) {
       let v=row-(x-i)*(x-i)*gain;
       let index=j*240+i;
-      if(ink<0) {
+      if(ink==-2) {
+        // The ocean reserves the last 64 entries for the silver shark.
+        let value=192+(int(v>255?255:v)>>2);
+        if(v>26 && value>light[index]) light[index]=value;
+      } else if(ink<0) {
         if(v>light[index]) light[index]=int(v>255?255:v);
       } else if(v>3 && v>((light[index]&63)<<2)) {
         light[index]=(ink<<6)|(int(v>255?255:v)>>2);
@@ -755,13 +759,13 @@ function sharkFin(d,span,beat,side) {
     prevX=x; prevY=y;
   }
 }
-function shark() {
-  let d=cosf(sharkYaw), span=sinf(sharkYaw), mid=cosf(sharkSpine), end=cosf(sharkTail);
-  let beat=sharkBeat, amp=2.1+3.8*sharkDrive;
-  let bend=5*(mid-d)+3*(end-mid)-6*span*sharkArc;
+function sharkShape(x0,y0,yaw,spine,tail,pitch,arc,beat,effort) {
+  let d=cosf(yaw), span=sinf(yaw), mid=cosf(spine), end=cosf(tail);
+  let amp=2.1+3.8*effort;
+  let bend=5*(mid-d)+3*(end-mid)-6*span*arc;
   let rootX=-14*(mid+end), rootY=amp*sinf(beat-3.2)+bend;
   let tailLight=1-.56*span*span;
-  pose(ax[0],ay[0],d*sharkPitch+.12*(mid-d));
+  pose(x0,y0,d*pitch+.12*(mid-d));
   // The fork flexes a little later than the narrow tail stock.
   for(let s=-1;s<=1;s+=2) {
     let x0=rootX, y0=rootY;
@@ -786,7 +790,7 @@ function shark() {
   for(let i=-28;i<=33;i++) {
     let t=i<0?-i/28.:0, u=i>0?i/33.:0;
     let x=i<0?i*(mid+.5*t*(end-mid)):i*(d+.5*(mid-d)*(1-u)*(1-u));
-    let center=t*t*(amp*sinf(beat-3.2*t)+bend)-.65*u*u+2*span*sharkArc*u;
+    let center=t*t*(amp*sinf(beat-3.2*t)+bend)-.65*u*u+2*span*arc*u;
     let h=i<0?1.1+5.4*(1-t)*(1-t*t):6.5*(1-u*u*u);
     let top=center-h, base=center+.77*h;
     move(x,top); trace(x,center,62+33*u,1.12); trace(x,base,105+25*u,1.14);
@@ -813,6 +817,9 @@ function shark() {
     let x=(10+2.55*j)*d;
     move(x,-2.6); trace(x-1.25*d,.8,158*d*d,1.);
   }
+}
+function shark() {
+  sharkShape(ax[0],ay[0],sharkYaw,sharkSpine,sharkTail,sharkPitch,sharkArc,sharkBeat,sharkDrive);
 }
 // Ease into each turn without discontinuities at the loop boundary.
 function heading(q) {
@@ -962,12 +969,63 @@ const flick=new Array(shoalCount).fill(0);
 const cellHead=new Array(64).fill(0);
 const cellNext=new Array(shoalCount).fill(0);
 let seaPhase=0, lureX=0, lureY=0, lureTime=0;
+// Hunt stages: resting offscreen, entering, circling, leaving.
+let huntStage=0, huntSeed=0, huntDir=1, huntBank=1;
+let huntWait=0, huntAngle=0, huntCX=0, huntCY=0;
+let hunterX=0, hunterY=0, huntBeat=0, huntPitch=0, huntArc=0;
+let huntYaw=0, huntSpine=0, huntTail=0;
 function seaClip(v,lo,hi) { return v<lo?lo:v>hi?hi:v; }
+function huntStep(dt) {
+  if(huntStage==0) {
+    huntWait-=dt;
+    if(huntWait>0) return;
+  }
+  let mx=0, my=0;
+  for(let i=0;i<shoalCount;i++) { mx+=seaX[i]; my+=seaY[i]; }
+  mx=seaClip(mx/shoalCount,91,149); my=seaClip(my/shoalCount,77,163);
+  if(huntStage==0) {
+    huntSeed=(huntSeed*25173+13849)&65535;
+    huntDir=(huntSeed&256)?1:-1; huntBank=(huntSeed&512)?1:-1;
+    huntStage=1; huntAngle=0; huntBeat=0; huntPitch=0; huntArc=0;
+    huntCX=mx; huntCY=my;
+    hunterX=120-176*huntDir; hunterY=my-47*huntBank;
+    huntYaw=huntDir>0?0:3.14159265; huntSpine=huntYaw; huntTail=huntYaw;
+  }
+  let oldY=hunterY, drive=.55;
+  huntCX+=seaClip((mx-huntCX)*1.2,-14,14)*dt;
+  huntCY+=seaClip((my-huntCY)*1.2,-14,14)*dt;
+  if(huntStage==1) {
+    hunterX+=huntDir*79*dt; hunterY=huntCY-47*huntBank;
+    if(huntDir*(hunterX-huntCX)>=0) { hunterX=huntCX; huntStage=2; }
+  } else if(huntStage==2) {
+    // Count two revolutions about the moving shoal, not two fixed timeouts.
+    let full=12.5663706;
+    drive=.59+.34*cosf(2*huntAngle-.35);
+    huntAngle=seaClip(huntAngle+dt*(1.09+.35*drive),0,full);
+    let a=huntAngle, close=.5-.5*cosf(a*.25);
+    hunterX=huntCX+huntDir*(66-19*close)*sinf(a);
+    hunterY=huntCY-huntBank*(47-14*close)*cosf(a);
+    let tangent=huntDir*cosf(a);
+    huntYaw=acosf(seaClip(tangent*(1.43-.43*tangent*tangent),-1,1));
+    huntArc=huntBank*sinf(a);
+    if(huntAngle>=full) huntStage=3;
+  } else {
+    hunterX+=huntDir*82*dt; hunterY+=huntBank*9*dt;
+    if(fabsf(hunterX-120)>176) {
+      huntStage=0; huntWait=34+float(huntSeed%240)/10.;
+    }
+  }
+  huntSpine+=(huntYaw-huntSpine)*dt*5;
+  huntTail+=(huntSpine-huntTail)*dt*4;
+  huntPitch+=(seaClip((hunterY-oldY)*.012/dt,-.56,.56)-huntPitch)*dt*6;
+  huntBeat=fmodf(huntBeat+dt*(4.3+3.6*drive),6.2831853);
+}
 function gatherAt(x,y) {
   lureX=seaClip(x,32,208); lureY=seaClip(y,32,208); lureTime=4.8;
 }
 function startOcean(seed) {
   seaPhase=0; lureTime=0;
+  huntStage=0; huntSeed=seed&65535; huntWait=8+float(huntSeed%40)/10.; huntAngle=0;
   for(let i=0;i<shoalCount;i++) {
     seed=(seed*25173+13849)&65535;
     let jitter=seed/65536., a=i*2.399963+.6*jitter, r=sqrtf((i+.5)/shoalCount);
@@ -980,6 +1038,8 @@ function startOcean(seed) {
   }
 }
 function stepOcean(dt) {
+  if(dt<=0) return;
+  huntStep(dt);
   seaPhase=fmodf(seaPhase+dt*.19634954,6.2831853);
   let p=seaPhase;
   if(lureTime>0) lureTime-=dt;
@@ -992,6 +1052,12 @@ function stepOcean(dt) {
   // A travelling pressure front divides fish on either side of its path.
   let wakeX=120+150*sinf(3*p-1.8), wakeY=120+43*cosf(4*p+.3);
   let wake=(1-curl)*(1-pull);
+  let hunting=huntStage==2?1.:0.;
+  let noseX=hunterX+23*cosf(huntYaw), noseY=hunterY+16*huntArc;
+  if(hunting>0) {
+    cx+=.7*(huntCX-cx); cy+=.7*(huntCY-cy);
+    spin=huntBank*huntDir; curl=.82; wake=0;
+  }
   let driftX=16*cosf(2*p)*(1-curl)*(1-pull), driftY=-11*sinf(3*p+.85)*(1-curl)*(1-pull);
   // 32-pixel cells: the full perception radius fits inside a 3x3 search.
   for(let c=0;c<64;c++) cellHead[c]=-1;
@@ -1038,13 +1104,23 @@ function stepOcean(dt) {
     let wx=x-wakeX, wy=y-wakeY;
     let split=wake*seaClip(1-(wx*wx+wy*wy)/2500.,0,1);
     let cruise=20+15*z+8*temper[i]+6*pulse+6*curl+12*pull;
+    let flee=0;
+    if(huntStage!=0) {
+      // Each fish turns away from the nearest point on the shark's approach.
+      let tx=noseX-hunterX, ty=noseY-hunterY;
+      let along=seaClip(((x-hunterX)*tx+(y-hunterY)*ty)/(tx*tx+ty*ty+1),-.85,1.35);
+      let ex=x-hunterX-along*tx, ey=y-hunterY-along*ty;
+      let range=38+12*temper[i];
+      flee=seaClip(1-(ex*ex+ey*ey)/(range*range),0,1);
+      fx+=ex*16*flee; fy+=ey*16*flee; cruise+=30*flee;
+    }
     fx+=sx*4.2+dx*inward+dy*swirl+driftX+13*sinf(4*p+y*.055)+wx*split*3;
     fy+=sy*4.2+dy*inward-dx*swirl+driftY+14*cosf(3*p+x*.06)+wy*split*6;
     fx+=7*(seaClip(x,31,209)-x); fy+=7*(seaClip(y,31,209)-y);
     // Steer by rotating the velocity vector. Brake into a tight bend, never flip.
     let hx=vx/speed, hy=vy/speed;
     let side=fx*hy-fy*hx;
-    let limit=2.1+temper[i]+pull;
+    let limit=2.1+temper[i]+pull+4*flee;
     let turn=dt*seaClip(side/speed,-limit,limit);
     let drive=seaClip(fx*hx+fy*hy,-52,52)+2.5*(cruise-speed);
     let pace=seaClip(speed+dt*drive,13,56);
@@ -1061,12 +1137,13 @@ function stepOcean(dt) {
 }
 function openWater(p) {
   ink=-1;
-  for(let i=0;i<256;i++) {
+  for(let k=0;k<192;k++) {
+    let i=k*4/3;
     let lo=i<64?0x00020b:i<128?0x053454:i<192?0x0f96bd:0x66e7fa;
     let hi=i<64?0x053454:i<128?0x0f96bd:i<192?0x66e7fa:0xffffff;
     let r=ramp(lo>>16,hi>>16,i&63), g=ramp((lo>>8)&255,(hi>>8)&255,i&63);
     let b=ramp(lo&255,hi&255,i&63);
-    colors[i]=((r>>3)<<11)|((g>>2)<<5)|(b>>3);
+    colors[k]=((r>>3)<<11)|((g>>2)<<5)|(b>>3);
   }
   // A drifting surface pattern projected diagonally into the water.
   const sun=new Array(320);
@@ -1077,7 +1154,7 @@ function openWater(p) {
   for(let y=0;y<240;y++) {
     let drift=int(.3*y+2+2*sinf(4*p+.09*y));
     let depth=1-y/240.;
-    for(let x=0;x<240;x++) light[y*240+x]=int(3+depth*depth*sun[x+drift]);
+    for(let x=0;x<240;x++) light[y*240+x]=int(2+.75*depth*depth*sun[x+drift]);
   }
   for(let i=0;i<74;i++) {
     let x=(i*71)%240+4*sinf(p*2+i);
@@ -1097,7 +1174,7 @@ function ocean() {
     let scale=.46+.24*layer+.87*layer*layer*layer+.14*temper[i];
     let wag=sinf(flick[i])*(.53+.013*speed);
     let flash=sinf(seaX[i]*.055+seaY[i]*.037+seaPhase*6+dy*2);
-    let shine=98+111*layer+34*flash;
+    let shine=.75*(98+111*layer+34*flash);
     ox=seaX[i]; oy=seaY[i]; co=dx*scale; si=dy*scale;
     for(let j=-3;j<=3;j++) {
       let t=j/3.;
@@ -1108,7 +1185,7 @@ function ocean() {
     for(let s=-1;s<=1;s+=2) {
       move(-2,.26*wag); trace(-5.4,1.52*s+wag,shine*.82,.76+.29*scale);
     }
-    spot(ox+1.5*co+.6*si,oy+1.5*si-.6*co,.84+.46*scale,shine+34);
+    spot(ox+1.5*co+.6*si,oy+1.5*si-.6*co,.84+.46*scale,seaClip(shine+25,0,191));
   }
   if(lureTime>0) {
     let age=4.8-lureTime;
@@ -1116,6 +1193,12 @@ function ocean() {
       let a=.2617994*i, r=5+4*fmodf(age,1.);
       spot(lureX+r*cosf(a),lureY+r*sinf(a),1.4,184*seaClip(lureTime,0,1));
     }
+  }
+  if(huntStage!=0) {
+    bank(3,0x192c57,0x77abdf,0xf4fcff);
+    ink=-2;
+    sharkShape(hunterX,hunterY,huntYaw,huntSpine,huntTail,huntPitch,huntArc,huntBeat,.74);
+    ink=-1;
   }
 }
 function render(ray,cycle) {
