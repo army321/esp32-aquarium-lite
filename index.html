@@ -971,6 +971,7 @@ const nextVY=new Array(shoalCount).fill(0);
 const seaZ=new Array(shoalCount).fill(0);
 const temper=new Array(shoalCount).fill(0);
 const flick=new Array(shoalCount).fill(0);
+const rise=new Array(48).fill(0);
 const cellHead=new Array(64).fill(0);
 const cellNext=new Array(shoalCount).fill(0);
 let seaPhase=0, lureX=0, lureY=0, lureTime=0;
@@ -1060,6 +1061,7 @@ function startOcean(seed) {
     seaZ[i]=.5+.48*sinf(6.2831853*jitter);
     flick[i]=jitter*6.2831853;
   }
+  for(let i=0;i<48;i++) rise[i]=temper[i+48];
 }
 function stepOcean(dt) {
   if(dt<=0) return;
@@ -1069,6 +1071,11 @@ function stepOcean(dt) {
   else alarm=seaClip(alarm-dt*.115,0,1);
   seaPhase=fmodf(seaPhase+dt*.19634954,6.2831853);
   let p=seaPhase;
+  // Independent rise cycles continue across the 32-second current loop.
+  for(let i=0;i<48;i++) {
+    let rate=temper[i+96];
+    rise[i]=fmodf(rise[i]+dt*(.016+.052*rate*rate),1.);
+  }
   if(lureTime>0) lureTime-=dt;
   let pull=seaClip(lureTime,0,1)*(1-alarm);
   let curl=seaClip(.38+.87*sinf(2*p-1.12),0,1)*(1-pull);
@@ -1169,6 +1176,27 @@ function stepOcean(dt) {
     seaY[i]=seaClip(seaY[i]+dt*seaVY[i],7,232);
   }
 }
+function seaBubbles(p) {
+  for(let i=0;i<48;i++) {
+    let t=rise[i], size=temper[i+96], phase=6.2831853*temper[i+144];
+    let y=244-242*t*(.83+.17*t);
+    let x=8+222*temper[i]+6*sinf(2*p+phase+7*t)+3*sinf(19*t-phase)+9*t*cosf(3*p+phase);
+    let fade=seaClip(t*13,0,1)*seaClip((1-t)*9,0,1);
+    if(size<.81) {
+      spot(x,y,.84+.7*size,fade*(41+34*size+12*sinf(4*p+phase)));
+    } else {
+      let r=(1.65+5*(size-.81))*(.82+.27*t);
+      let ry=r*(.94+.07*sinf(6*p+phase));
+      let a=.5*phase+2*p;
+      for(let j=0;j<14;j++) {
+        let dx=cosf(a), dy=sinf(a);
+        spot(x+dx*r,y+dy*ry,.88,fade*(62-19*dx-21*dy));
+        a+=.44879895;
+      }
+      spot(x-.56*r,y-.66*ry,1.02,fade*141);
+    }
+  }
+}
 function openWater(p) {
   ink=-1;
   for(let k=0;k<192;k++) {
@@ -1179,26 +1207,37 @@ function openWater(p) {
     let b=ramp(lo&255,hi&255,i&63);
     colors[k]=((r>>3)<<11)|((g>>2)<<5)|(b>>3);
   }
-  // A drifting surface pattern projected diagonally into the water.
+  // Project a common moving swell into a wide shaft and finer streaks below.
   const sun=new Array(320);
   for(let i=0;i<320;i++) {
-    let crest=.5+.5*sinf(.097*i+2*sinf(.046*i+2*p)+p);
-    sun[i]=26+14*sinf(.032*i-p)+crest*crest*(22+10*sinf(.42*i+3*p));
+    let swell=sinf(.039*i-2*p+.72*cosf(.071*i+3*p));
+    let crest=.5+.5*sinf(.135*i+1.8*swell+4*p);
+    let skylight=seaClip(1-fabsf(i-142-36*sinf(p))*.0062,0,1);
+    sun[i]=19+skylight*(26+11*swell+crest*crest*(14+8*cosf(.39*i-3*p)));
   }
   for(let y=0;y<240;y++) {
-    let drift=int(.3*y+2+2*sinf(4*p+.09*y));
+    let drift=int(.29*y+2+1.5*sinf(3*p+.05*y));
     let depth=1-y/240.;
-    for(let x=0;x<240;x++) light[y*240+x]=int(2+.75*depth*depth*sun[x+drift]);
+    let fade=depth*depth*(.35+.55*depth);
+    for(let x=0;x<240;x++) light[y*240+x]=int(2+fade*sun[x+drift]);
   }
-  for(let i=0;i<74;i++) {
-    let x=(i*71)%240+4*sinf(p*2+i);
-    let y=fmodf(240+(i*137)%240-240*p/6.2831853,240.);
-    spot(x,y,1.22,81+33*sinf(i+5*p));
-    if(i<36) {
-      let sy=3+2*sinf(.08*x+4*p)+1.6*cosf(.16*x-5*p)+(i%3)*3;
-      for(let k=0;k<5;k++) spot(x+k,sy-.16*k,1.22,91+23*sinf(i+p*6));
+  // Intersect two sets of ripples seen from below. Only crests catch the light.
+  for(let x=0;x<240;x++) {
+    let wave=1.9*sinf(.059*x+2*p)+1.1*sinf(.138*x-4*p);
+    let glint=sinf(.31*x+5*p+.8*wave);
+    let patch=.61+.26*sinf(.046*x-3*p)+.13*cosf(.103*x+2*p);
+    for(let k=0;k<5;k++) {
+      let a=k*2.37, ripple=sinf(x*(.089+.017*k)-3*p+a+glint*.42);
+      let sy=1+k*(2.3+1.75*patch)+wave*(.48+.19*k)+1.65*ripple;
+      let shine=seaClip(.51+.49*ripple+.31*glint+.16*wave,0,1);
+      let strength=(1-k*.15)*(.38+.62*patch)*shine;
+      if(strength>.09) {
+        spot(x,sy,2.9,19+85*strength);
+        spot(x,sy,1.23,22+138*strength);
+      }
     }
   }
+  seaBubbles(p);
 }
 function ocean() {
   openWater(seaPhase);
@@ -1206,7 +1245,7 @@ function ocean() {
     let vx=seaVX[i], vy=seaVY[i], speed=sqrtf(vx*vx+vy*vy+.0001);
     let dx=vx/speed, dy=vy/speed, layer=seaZ[i];
     let scale=.46+.24*layer+.87*layer*layer*layer+.14*temper[i];
-    let wag=sinf(flick[i])*(.53+.013*speed);
+    let wag=sinf(flick[i])*(.39+.009*speed);
     let flash=sinf(seaX[i]*.055+seaY[i]*.037+seaPhase*6+dy*2);
     let shine=.75*(98+111*layer+34*flash);
     ox=seaX[i]; oy=seaY[i]; co=dx*scale; si=dy*scale;
@@ -1217,7 +1256,7 @@ function ocean() {
       spot(ox+j*co-lean*si,oy+j*si+lean*co,w,shine*(1-.25*t*t));
     }
     for(let s=-1;s<=1;s+=2) {
-      move(-2,.26*wag); trace(-5.4,1.52*s+wag,shine*.82,.76+.29*scale);
+      move(-2.4,.34*wag); trace(-4.3,1.21*s+wag,shine*.84,.72+.27*scale);
     }
     spot(ox+1.5*co+.6*si,oy+1.5*si-.6*co,.84+.46*scale,seaClip(shine+25,0,191));
   }
