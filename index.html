@@ -1,0 +1,1188 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>微光鱼缸 · 投喂</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101112;color:#f4f2ec;font:14px system-ui,'Microsoft YaHei',sans-serif;--tone:#ff9fcb}body.ray{--tone:#58eedc}main{width:min(520px,94vw);min-height:100svh;margin:auto;display:flex;flex-direction:column;justify-content:center;gap:20px;padding:20px 0}header,footer,section,nav{display:flex;align-items:center;justify-content:space-between}h1{font-size:20px;margin:0;font-weight:600}small,output{font:12px Consolas,monospace;color:#a4a6a8}header span{display:flex;gap:8px;align-items:center;color:var(--tone)}i{width:7px;height:7px;background:currentColor;border-radius:50%}figure{margin:auto 0;flex:none;align-self:center;margin-block:0;padding:15px;background:#060707;border:1px solid #3e4041;border-radius:15px;box-shadow:0 10px 20px #0006,inset 0 0 0 4px #1d1e20}canvas{display:block;width:min(480px,calc(94vw - 36px),max(240px,100svh - 235px));image-rendering:pixelated;background:#000}body.native canvas{width:240px}button{border:0;color:#babbbc;background:none;font:inherit;cursor:pointer;min-height:38px;min-width:40px;border-radius:5px}button:hover{color:white;background:#343539}button[aria-pressed=true]{background:#37383a;color:white}nav{gap:3px;background:#202123;border-radius:7px;padding:3px}nav button{padding:0 16px}#pause{background:var(--tone);color:#101112;border-radius:50%;width:42px;height:42px;display:grid;place-items:center}#pause:hover{filter:brightness(1.12)}#pause:before{content:'';width:5px;height:14px;border-inline:4px solid}#pause.still:before{width:0;height:0;border:8px solid transparent;border-left:13px solid;margin-left:12px}footer{border-top:1px solid #323335;padding-top:12px}input{width:100%;margin:0;accent-color:var(--tone);cursor:pointer}section{gap:16px}output{white-space:nowrap}#zoom{font:15px monospace}aside{display:flex;gap:10px;align-items:center}@media(max-width:440px){main{gap:14px}nav button{padding:0 9px}aside{gap:4px}}
+body.tank{--tone:#8fe8c7}nav button{padding:0 11px} @media(max-width:440px){nav button{padding:0 5px;font-size:13px}aside{gap:0}footer{gap:4px}nav{gap:1px}}
+#feeding,.tank #timeline{display:none}.tank #feeding{display:flex}#feed{padding:0 20px;color:#221807;background:#ffd489;font-weight:600}#feed:disabled{opacity:.6}#catch{font-size:13px;color:#ccc;font-variant-numeric:tabular-nums}.tank canvas{cursor:pointer}#feed:hover{filter:brightness(1.08)}
+body.ocean{--tone:#74def5}#shoal,.ocean #timeline{display:none}.ocean #shoal{display:flex}.ocean canvas{cursor:crosshair}#shoal{color:#b5c9d0}#gather{color:var(--tone);background:#1e3339;padding:0 16px}
+@media(max-width:510px){nav button{padding:0 4px;font-size:13px}nav{gap:0}aside{gap:0}}@media(max-width:360px){nav button{min-width:34px;padding:0 3px}#zoom{min-width:34px}}
+</style>
+<main><header><h1>微光鱼缸</h1><span><i></i><b id="animal"></b></span></header>
+<figure><canvas width="240" height="240" aria-label="鱼缸屏幕"></canvas></figure>
+<section id="timeline"><input type="range" value="0" min="0" max="11999" aria-label="场景进度"><output></output></section>
+<section id="feeding"><button id="feed">投喂 5 颗</button><span id="catch" aria-live="polite"></span></section>
+<section id="shoal"><button id="gather">聚拢鱼群</button><span id="shoalSize"></span></section>
+<footer><nav><button data-mode="3">小鱼缸</button><button data-mode="4">鱼群</button><button data-mode="1">水母</button><button data-mode="2">魔鬼鱼</button><button data-mode="0" title="轮换两种特写">轮换</button></nav><aside><button id="zoom" title="切换原始尺寸与放大显示">1×</button><button id="pause" title="暂停" aria-label="暂停"></button></aside></footer>
+<small>ST7789　/　240 × 240　/　RGB565</small></main>
+<script>
+'use strict';
+const light=new Uint8Array(57600), colors=new Uint16Array(256);
+let ox,oy,co,si,lastX,lastY,ink;
+const {sin:sinf,cos:cosf,abs:fabsf,sqrt:sqrtf,trunc:int,acos:acosf,atan2:atan2f}=Math;
+const fmodf=(x,y)=>x%y, float=Number, erase=()=>light.fill(0);
+function ramp(a, b, u) {
+  return (a * (64-u) + b * u) >> 6;
+}
+function palette(ray) {
+  for (let i=0; i<256; ++i) {
+    let u=i&63;
+    let a=ray ? 0x052858 : 0x271561;
+    let b=ray ? 0x087bc8 : 0x9640e8;
+    let c=ray ? 0x21f5de : 0xff72bb;
+    let lo=i<64 ? 0 : i<128 ? a : i<192 ? b : c;
+    let hi=i<64 ? a : i<128 ? b : i<192 ? c : 0xffffff;
+    let r=ramp(lo>>16,hi>>16,u);
+    let g=ramp((lo>>8)&255,(hi>>8)&255,u);
+    let blue=ramp(lo&255,hi&255,u);
+    colors[i]=((r>>3)<<11)|((g>>2)<<5)|(blue>>3);
+  }
+}
+function pose(x,y,angle) {
+  ox=x; oy=y; co=cosf(angle); si=sinf(angle);
+}
+// Peak blending keeps the same brightness at the joins of a curve.
+function spot(x,y,radius,power) {
+  let l=int(x-radius), r=int(x+radius), top=int(y-radius), bot=int(y+radius);
+  let gain=power/(radius*radius);
+  for(let j=top<0?0:top; j<=bot && j<240; ++j) {
+    let row=power-(y-j)*(y-j)*gain;
+    if(row<=0) continue;
+    for(let i=l<0?0:l; i<=r && i<240; ++i) {
+      let v=row-(x-i)*(x-i)*gain;
+      let index=j*240+i;
+      if(ink<0) {
+        if(v>light[index]) light[index]=int(v>255?255:v);
+      } else if(v>3 && v>((light[index]&63)<<2)) {
+        light[index]=(ink<<6)|(int(v>255?255:v)>>2);
+      }
+    }
+  }
+}
+function bead(x,y,radius,power) {
+  let a=ox+x*co-y*si, b=oy+y*co+x*si;
+  spot(a,b,radius*2.8,power*.31);
+  spot(a,b,radius,power);
+}
+function move(x,y) {
+  lastX=ox+x*co-y*si; lastY=oy+y*co+x*si;
+}
+function trace(x,y,power,width) {
+  let a=ox+x*co-y*si, b=oy+y*co+x*si;
+  let dx=a-lastX, dy=b-lastY;
+  let major=fabsf(dx)>fabsf(dy)?fabsf(dx):fabsf(dy);
+  let n=1+int(major*1.12);
+  for(let k=1;k<=n;k++) {
+    let t=float(k)/n, sx=lastX+dx*t, sy=lastY+dy*t;
+    if(power>94 && (k&1)) spot(sx,sy,width*2.7,power*.24);
+    spot(sx,sy,width,power);
+  }
+  lastX=a; lastY=b;
+}
+function plankton(phase) {
+  for(let i=0;i<54;i++) {
+    let hash=(i*113+i*i*31)%997;
+    let x=5+(hash*41)%230+3*sinf(phase+i);
+    let y=fmodf(240+(hash*19)%240-240*phase/6.2831853,240.);
+    let v=48+28*sinf(phase*2+i*7);
+    spot(x,y,i%6==0?1.7:1.1,v);
+    if(i%9==0) spot(x,y,3,v*.34);
+  }
+}
+function jelly(p) {
+  let beat=4*p, pulse=cosf(beat);
+  let w=54+7*pulse, h=44-5*pulse;
+  pose(120+20*sinf(p),89+9*sinf(2*p)-6*sinf(beat),.14*cosf(p));
+  // Long filaments and shorter, ruffled oral arms. The wave travels down.
+  for(let i=-5;i<=5;i++) {
+    let root=i*.157, length=110-30*root*root+11*cosf(i*3.9);
+    let frill=(i==-1 || i==1);
+    if(frill) length=77;
+    move(root*w,0);
+    for(let k=1;k<=38;k++) {
+      let u=k/38., wave=beat-6*u;
+      let drift=16*sinf(2*p-4*u+i*.42)-18*cosf(p-1.8*u);
+      let x=root*(54+7*cosf(beat-u*4))+u*drift+(2+6*u)*sinf(wave+i*1.8)*u;
+      if(frill) x+=4*u*sinf(beat-31*u+i);
+      let y=u*(length+4*sinf(wave+i));
+      let v=139+53*cosf(wave+i*1.27)+25*cosf(i*2.2)-31*u;
+      trace(x,y,frill?185-70*u:v,frill?3.4-2*u:1.5-.48*u);
+      if((k+i*2)%15==0) bead(x,y,1.5,v+47);
+    }
+  }
+  // Draw translucent tissue as a set of curved parallels.
+  for(let j=0;j<=50;j++) {
+    let s=j/50., r=w*sqrtf(1-s*s);
+    move(-r,-s*h);
+    for(let k=1;k<=12;k++) {
+      let u=k/6.-1;
+      let v=39+48*s*s+24*u*u+25*cosf(s*6+beat)*s;
+      trace(u*r,-h*s+8*(1-u*u)*(1-s),v,1.36);
+    }
+  }
+  for(let i=-3;i<=3;i++) {
+    let q=i/3.;
+    move(0,-h);
+    for(let k=1;k<=25;k++) {
+      let t=k*.062832, x=q*w*sinf(t);
+      trace(x,-h*cosf(t)+7*(1-q*q)*sinf(t),i*i==9?243:124+22*cosf(t*4+i),i*i==9?1.9:1.13);
+    }
+  }
+  // Four luminous lobes inside the bell.
+  for(let i=0;i<4;i++) {
+    let angle=i*1.5707963+.26*sinf(p);
+    for(let k=0;k<=22;k++) {
+      let a=angle+k*.2855993;
+      let x=w*(.22*cosf(angle)+.144*cosf(a));
+      let y=h*(-.34+.16*sinf(angle)+.107*sinf(a));
+      if(k==0) move(x,y); else trace(x,y,200+22*sinf(beat+a),1.62);
+    }
+  }
+  for(let i=0;i<=88;i++) {
+    let a=i*.03569992, t=sinf(a);
+    let x=-w*cosf(a), y=t*(9+2*cosf(a*16)+1.2*sinf(beat-a*5));
+    if(!i) move(x,y); else trace(x,y,228+23*t,1.75);
+    if(i%4==0) bead(x,y-4*t,1.5,236);
+  }
+  for(let i=1;i<=28;i++) {
+    let a=i*2.4, s=.33+.57*((i*13)%29)/29.;
+    bead(.87*w*cosf(a)*sqrtf(1-s*s),-s*h,1.37,175+57*sinf(beat+i));
+  }
+}
+function manta(p) {
+  let flap=3*p, turn=.51*cosf(p)-.23;
+  pose(119+14*sinf(p),108+13*sinf(2*p+.4)+5*cosf(flap),turn);
+  move(0,32);
+  for(let k=1;k<=36;k++) {
+    let u=k/36.;
+    let lag=32*(cosf(p)-cosf(p-1.7*u));
+    trace(u*(lag+13*sinf(flap-5*u)),32+72*u,213-93*u,2.28-1.25*u);
+  }
+  for(let side=-1;side<=1;side+=2) {
+    // One spanwise wave drives both edges, veins and spotted markings.
+    let x0=0, front0=-38, back0=43;
+    for(let k=0;k<=100;k++) {
+      let u=k*.01, wave=flap-3.9*u+side*.41*sinf(p);
+      let lift=sinf(wave);
+      let x=side*u*(98-14*lift*lift+side*5*sinf(p));
+      let bend=29*u*u*lift;
+      let front=-38+43*u*u+8*u+bend;
+      let back=43-60*u+30*u*u+bend+10*u*(1-u)*sinf(wave-1.8);
+      move(x,front);
+      trace(x,back,37+40*cosf(wave)*cosf(wave)+24*(1-u),1.55);
+      if(k>0) {
+        move(x0,front0); trace(x,front,245-22*u,1.86);
+        move(x0,back0); trace(x,back,155+60*u,1.48);
+        for(let j=1;j<=3;j++) {
+          let f=.24*j;
+          move(x0,front0+f*(back0-front0));
+          trace(x,front+f*(back-front),100+34*sinf(wave+j),1.08);
+        }
+      }
+      if(k>=21 && k<84 && k%7==0) {
+        bead(x,front+(back-front)*(.18+.09*sinf(k)),1.95-.6*u,234);
+        bead(x,front+(back-front)*(.5+.1*cosf(k)),1.46,189);
+      }
+      x0=x; front0=front; back0=back;
+    }
+    // Cephalic fins, eyes, shoulder arcs.
+    move(side*19,-35);
+    trace(side*17,-46,231,2.6); trace(side*19,-54,239,2.1);
+    trace(side*12,-49,182,1.57); trace(side*9,-38,179,1.72);
+    bead(side*20,-32,3.25,255);
+    move(side*20,-31);
+    for(let j=1;j<=30;j++) {
+      let t=j/30.;
+      trace(side*(20*(1-t)+5*sinf(5*t)),-31+67*t,202-88*t,1.62);
+    }
+    for(let j=0;j<5;j++) bead(side*(9-j),-21+j*7,1.65,207-j*14);
+  }
+  move(0,-27); trace(0,35,124,1.94);
+}
+function bank(group,low,mid,high) {
+  for(let i=0;i<64;i++) {
+    let a=i<20?0:i<47?low:mid, b=i<20?low:i<47?mid:high;
+    let t=i<20?int(i*3.2):i<47?int((i-20)*2.37):(i-47)*4;
+    let r=ramp(a>>16,b>>16,t), g=ramp((a>>8)&255,(b>>8)&255,t);
+    let v=ramp(a&255,b&255,t);
+    colors[group*64+i]=((r>>3)<<11)|((g>>2)<<5)|(v>>3);
+  }
+}
+// The same travelling current bends the leaves and carries bubbles sideways.
+function current(x,p) {
+  return .72*sinf(p*2-x*.025)+.28*sinf(p*3+x*.043);
+}
+function fronds(x,y,size,p,intensity) {
+  pose(x,y,0);
+  let flow=current(x,p), back=intensity<.6?1.:0.;
+  for(let i=-2;i<=2;i++) {
+    let h=size*(1-.14*fabsf(i)+.13*sinf(4*i+x));
+    let lean=i*size*.175, phase=2*p-x*.025+i*.55;
+    let edge=i*1.6-.3, prevY=0;
+    move(i*1.6,0);
+    let steps=1+int(h*.62);
+    for(let k=1;k<=steps;k++) {
+      let t=float(k)/steps, ripple=sinf(phase-t*5.2);
+      let bend=.14*flow*t*t+.11*ripple*t+.042*t*t*sinf(4*p-7*t+i);
+      let a=i*1.6+lean*t*t+size*bend;
+      let b=-h*t+size*bend*bend*.64;
+      let width=.66+size*(.036-.018*back)*sinf(3.14159*t);
+      trace(a,b,intensity*(68+46*t+16*ripple),width);
+      if(!back) {
+        move(edge,prevY);
+        edge=a-.5*width; prevY=b;
+        trace(edge,b,intensity*(99+49*t+18*ripple),1.08);
+        move(a,b);
+      }
+    }
+  }
+}
+function bubbles(p,nearLayer) {
+  ink=3;
+  let count=nearLayer?8:14;
+  for(let i=0;i<count;i++) {
+    let seed=i*2.39996+nearLayer;
+    let source=nearLayer?(i<4?32.:207.):16.+(i*83)%208;
+    let speed=nearLayer?(i%3==0?3.:2.):1.;
+    let offset=nearLayer?.28*int(i/2)+.054*(i%2):i*.381966;
+    let u=fmodf(offset+speed*p/6.2831853,1.);
+    let t=u*(.84+.16*u);
+    let x=source+4*cosf(seed)+6*sinf(seed+13*t)+9*t*current(source,p);
+    let y=221-224*t;
+    let fade=1-(1-u)*(1-u)*(1-u)*(1-u);
+    fade=(fade*3<1?fade*3:1)*((1-u)*9<1?(1-u)*9:1);
+    let r=(nearLayer?2.65+.62*(i%3):1.15+.34*(i%3))*(.82+.32*t);
+    if(!nearLayer) {
+      spot(x,y,r,fade*(52+13*sinf(3*p+seed)));
+      spot(x-.4*r,y-.4*r,.96,fade*99);
+      continue;
+    }
+    let ry=r*(.94+.085*sinf(6*p+seed));
+    pose(x,y,0); move(r,0);
+    for(let j=1;j<=16;j++) {
+      let angle=.39269908*j, sn=sinf(angle), cs=cosf(angle);
+      trace(r*cs,ry*sn,fade*(96-30*(sn+cs)),.97);
+    }
+    spot(x-.58*r,y-.68*ry,1.28,fade*214);
+    spot(x+.46*r,y+.77*ry,.97,fade*134);
+  }
+}
+function nestX(n) { return n==0?72.:165.; }
+function nestY(n) { return n==0?229.:226.; }
+// Short foreground tentacles can cross bright white stripes, unlike peak blending.
+function tentacleDot(x,y,radius,shade) {
+  let cx=int(x+.5), cy=int(y+.5);
+  for(let j=cy-2;j<=cy+2;j++) for(let k=cx-2;k<=cx+2;k++) {
+    let r=(x-k)*(x-k)+(y-j)*(y-j);
+    if(r<radius*radius && j>=0 && j<240 && k>=0 && k<240)
+      light[j*240+k]=shade-(r>1.3?2:r>.52?1:0);
+  }
+}
+function anemones(p,front) {
+  // Unused plant shades between the leaves and the clownfish palette.
+  colors[45]=0x3069; colors[46]=0x50cc; colors[47]=0x70f0;
+  colors[48]=0x9952; colors[49]=0xb9d4; colors[50]=0xda77;
+  colors[51]=0xeb39; colors[52]=0xfc1b; colors[53]=0xfd1c; colors[54]=0xfe5e;
+  for(let n=0;n<2;n++) {
+    let cx=nestX(n), cy=nestY(n), flow=current(cx,p);
+    let count=front?4:5;
+    for(let j=-count;j<=count;j++) {
+      let u=float(j)/count, seed=j*2.4+3*n+front;
+      let height=(front?13:22)+3*sinf(seed)-5*u*u;
+      let angle=2*p+seed, sway=3*flow+2*sinf(angle);
+      for(let k=0;k<=20;k++) {
+        let t=k*.05;
+        let x=cx+u*(7+10*t)+t*(sway*t+2.4*sinf(angle-4*t));
+        let y=cy-height*t+t*1.35*cosf(angle+2*t)-2*u*u;
+        let shade=(front?49:47)+int(3*t);
+        tentacleDot(x,y,k==20?1.96:1.7-.51*t,k==20?shade+2:shade);
+      }
+    }
+  }
+}
+function habitat(p) {
+  bank(0,0x064346,0x1aded0,0xc2ffe8);
+  bank(1,0x192c57,0x77abdf,0xf4fcff);
+  bank(2,0x282470,0x9d84ff,0xffdfff);
+  bank(3,0x072e78,0x12cffa,0xc4ffff);
+  ink=3;
+  plankton(p);
+  bubbles(p,0);
+  fronds(32,225,74,p,.44); fronds(78,226,29,p,.35);
+  fronds(157,227,34,p,.36); fronds(199,223,69,p,.45);
+  ink=0;
+  fronds(18,226,55,p,1); fronds(52,231,26,p,.87);
+  fronds(219,228,65,p,1); fronds(185,230,30,p,.92);
+  fronds(132,234,16,p,.83);
+  for(let j=0;j<3;j++) {
+    pose(0,0,0); move(0,226+6*j);
+    for(let k=1;k<=48;k++) {
+      let x=5*k,y=226+6*j+3*sinf(x*.049+j*4)+2*sinf(x*.12);
+      trace(x,y,41-7*j,1.15);
+    }
+  }
+  for(let i=0;i<81;i++) {
+    let x=(i*79)%241, y=228+(i*17)%11+3*sinf(x*.06);
+    ink=i%3==0?3:0;
+    spot(x,y,1+(i%4)*.46,60+(i*29)%62);
+  }
+  bubbles(p,1);
+}
+// 0: shark. 1: jellyfish. 2: ray. 3..5: clownfish. One pursuer per pellet.
+const px=new Array(15).fill(0);
+const py=new Array(15).fill(0);
+const fall=new Array(15).fill(0);
+const sway=new Array(15).fill(0);
+const ax=new Array(6).fill(0);
+const ay=new Array(6).fill(0);
+const phase=new Array(6).fill(0);
+const rate=new Array(6).fill(0);
+const speedGoal=new Array(6).fill(0);
+const depthGoal=new Array(6).fill(0);
+const depthShift=new Array(6).fill(0);
+const changeIn=new Array(6).fill(0);
+const sparkle=new Array(6).fill(0);
+const rest=new Array(6).fill(0);
+let leadFish=0;
+const biteX=new Array(6).fill(0);
+const biteY=new Array(6).fill(0);
+const target=new Array(6).fill(0);
+const meals=new Array(6).fill(0);
+const fishTurn=new Array(3).fill(0);
+const fishVX=new Array(3).fill(0);
+const fishVY=new Array(3).fill(0);
+const tailBeat=new Array(3).fill(0);
+let guest=-1, nest=0;
+let visitIn=0, stay=0;
+let rngState=1;
+let facing=0;
+let sharkYaw=0, sharkSpine=0, sharkTail=0;
+let sharkBeat=0, sharkPitch=0, sharkDrive=0;
+let sharkVX=0, sharkVY=0;
+let sharkSpin=0, sharkArc=0;
+let sharkSide=1;
+const bellClock=new Array(2).fill(0);
+const pursuit=new Array(2).fill(0);
+const bellVX=new Array(2).fill(0);
+const bellVY=new Array(2).fill(0);
+const trail=new Array(2).fill(0);
+function pulseAngle(angle) {
+  // Quick squeeze, longer recovery.
+  return angle-.42*sinf(angle-1.55);
+}
+function between(lo,hi) {
+  rngState=(rngState*25173+13849)&65535;
+  return lo+(hi-lo)*(rngState/65536.);
+}
+function limitTo(x,lo,hi) {
+  return x<lo?lo:x>hi?hi:x;
+}
+function startTank(seed) {
+  rngState=seed&65535;
+  facing=0;
+  sharkYaw=0; sharkSpine=0; sharkTail=0; sharkSide=1;
+  sharkBeat=0; sharkPitch=0; sharkDrive=.6; sharkVX=16; sharkVY=0;
+  sharkSpin=0; sharkArc=0;
+  leadFish=0;
+  guest=-1; nest=0; stay=0; visitIn=3+(rngState%40)*.05;
+  for(let i=0;i<15;i++) fall[i]=0;
+  for(let a=0;a<6;a++) {
+    ax[a]=a==0?58:a==1?194:122;
+    ay[a]=a==0?51:a==1?82:156;
+    phase[a]=between(0,.24);
+    if(a==1) {
+      bellClock[a]=a*2.5+phase[a];
+      bellVX[a]=0; bellVY[a]=0; trail[a]=0; pursuit[a]=0;
+    }
+    if(a>=3) {
+      fishTurn[a-3]=a==3?1:-1;
+      fishVX[a-3]=12*fishTurn[a-3]; fishVY[a-3]=0;
+      tailBeat[a-3]=a;
+      ax[a]=a==3?44:a==4?182:84;
+      ay[a]=a==3?123:a==4?175:199;
+    }
+    rate[a]=1; changeIn[a]=0; depthShift[a]=0;
+    rest[a]=0; sparkle[a]=0; meals[a]=0; target[a]=-1;
+  }
+}
+function foodCount() {
+  let n=0;
+  for(let i=0;i<15;i++) if(fall[i]>0) ++n;
+  return n;
+}
+function feed() {
+  if(foodCount()>10) return 0;
+  if(guest>=0) changeIn[guest]=0;
+  guest=-1; stay=0; visitIn=4+(rngState%35)*.08;
+  leadFish=(leadFish+1)%3;
+  let n=0;
+  // A loose pinch lands near one spot, with a few scattered grains.
+  let center=between(57,183), spread=between(13,33);
+  let cluster=int(between(2,5));
+  for(let i=0;i<15 && n<5;i++) {
+    if(fall[i]>0) continue;
+    px[i]=n<cluster ? center+between(-spread,spread) : between(31,209);
+    fall[i]=between(11.8,23.4);
+    // Negative height represents a delayed entry, not a visible target.
+    py[i]=n==0 ? 1. : -fall[i]*between(.04,1.1);
+    sway[i]=between(0,6.28);
+    ++n;
+  }
+  return n;
+}
+function reachable(a,i) {
+  if(i<0 || fall[i]<=0 || py[i]<0) return 0;
+  if(a==0) return py[i]>12 && py[i]<139;
+  if(a>=3) return py[i]>47 && py[i]<215;
+  return a==2 ? py[i]>32 && py[i]<201 : py[i]<119;
+}
+function claimed(i) {
+  for(let j=0;j<6;j++) if(target[j]==i) return 1;
+  return 0;
+}
+function chooseFood(a) {
+  let id=target[a];
+  if(!reachable(a,id)) id=-1;
+  if(id<0 && rest[a]<=0) {
+    let best=a>=3?185*185:1000000.;
+    for(let i=0;i<15;i++) {
+      if(!reachable(a,i) || claimed(i)) continue;
+      let dx=px[i]-ax[a], dy=py[i]-ay[a];
+      let d=dx*dx+dy*dy;
+      if(d<best) { id=i; best=d; }
+    }
+  }
+  target[a]=id;
+  return id;
+}
+function takeBite(a,id,mx,my) {
+  let dx=px[id]-mx, dy=py[id]-my;
+  if(dx*dx+dy*dy<(a>=3?25:81)) {
+    biteX[a]=px[id]; biteY[a]=py[id]; sparkle[a]=.46;
+    rest[a]=a<2?4.2:1.8;
+    fall[id]=0; target[a]=-1; ++meals[a];
+  }
+}
+function driftBell(a,dt,homeX,homeY) {
+  let id=chooseFood(a);
+  let tempo=2.47*(.62+.38*rate[a]);
+  pursuit[a]+=((id>=0?1.:0.)-pursuit[a])*dt*3.;
+  bellClock[a]=fmodf(bellClock[a]+tempo*dt*(1+.23*pursuit[a]),6.2831853);
+  let beat=pulseAngle(bellClock[a]);
+  let lift=cosf(beat-.42);
+  let dx=homeX-ax[a], dy=homeY-ay[a];
+  if(id>=0) {
+    dx=px[id]-ax[a]; dy=py[id]-7-ay[a];
+  } else {
+    // Give the shark room when it passes the bell.
+    let gap=ax[a]-ax[1-a];
+    if(fabsf(ay[a]-ay[1-a])<35 && fabsf(gap)<48)
+      dx+=(gap<0?-1:1)*(48-fabsf(gap));
+  }
+  let speed=(id>=0?32.:15.)*(1+.24*sinf(beat));
+  let gain=limitTo(speed/(sqrtf(dx*dx+dy*dy)+.01),0,id>=0?4.:1.2);
+  let response=dt*(id>=0?6.:2.3);
+  bellVX[a]+=(dx*gain-bellVX[a])*response;
+  bellVY[a]+=(dy*gain-bellVY[a])*response;
+  trail[a]+=(bellVX[a]-trail[a])*dt*1.8;
+  ax[a]=limitTo(ax[a]+dt*bellVX[a],25,214);
+  ay[a]=limitTo(ay[a]+dt*bellVY[a],28,115);
+  if(id>=0) takeBite(a,id,ax[a]-.10*bellVX[a],ay[a]+10+(5.6-2.6*pursuit[a])*lift);
+}
+function forage(a,dt,homeX,homeY,yaw) {
+  let id=chooseFood(a);
+  let ray=a==2;
+  let tx=homeX, ty=homeY;
+  if(id>=0) {
+    tx=px[id]; ty=py[id];
+    if(ray) {
+      // Turn smoothly; steer the mouth, not the middle of the body.
+      let desired=limitTo((tx-ax[a])/20.,-1,1);
+      yaw=acosf(desired);
+      if(sinf(facing)<0) yaw=-yaw;
+      tx=limitTo(tx-19*cosf(yaw),53,187);
+      ty=limitTo(ty+6,52,189);
+    } else {
+      ty=limitTo(ty-7,24,111);
+    }
+  }
+  if(ray) {
+    let turn=atan2f(sinf(yaw-facing),cosf(yaw-facing));
+    facing+=limitTo(turn,-1.55*dt,1.55*dt);
+    if(facing>3.141593) facing-=6.2831853;
+    if(facing< -3.141593) facing+=6.2831853;
+  }
+  let dx=tx-ax[a], dy=ty-ay[a];
+  let vmax=id>=0?(ray?46:29):(ray?24:17);
+  let portion=limitTo(vmax*dt/(sqrtf(dx*dx+dy*dy)+.001),0,dt*(id>=0?5:1.7));
+  ax[a]+=dx*portion; ay[a]+=dy*portion;
+  if(id<0) return;
+  let mx=ax[a]+(ray?19*cosf(facing):0), my=ay[a]+(ray?-2:11);
+  takeBite(a,id,mx,my);
+}
+function stepFlow(dt) {
+  for(let i=0;i<15;i++) {
+    if(fall[i]<=0) continue;
+    if(py[i]<0) { py[i]+=dt*fall[i]; continue; }
+    let wave=sway[i]+py[i]*(.043+.002*fall[i]);
+    py[i]+=dt*fall[i]*(1+.13*cosf(wave*1.7));
+    px[i]=limitTo(px[i]+dt*(5*sinf(wave)+2.8*sinf(.47*wave+sway[i])),26,214);
+    if(py[i]>222) fall[i]=0;
+  }
+  for(let a=0;a<6;a++) {
+    changeIn[a]-=dt;
+    if(sparkle[a]>0) sparkle[a]-=dt;
+    if(rest[a]>0) rest[a]-=dt;
+    if(a>=3) continue;
+    if(changeIn[a]<=0) {
+      changeIn[a]=between(3,7);
+      speedGoal[a]=between(.68,1.26);
+      depthGoal[a]=between(-16,16);
+    }
+    rate[a]+=(speedGoal[a]-rate[a])*dt*.75;
+    depthShift[a]+=(depthGoal[a]-depthShift[a])*dt*.58;
+    phase[a]=fmodf(phase[a]+dt*rate[a]*(a==2?.2617994:.5235988),6.2831853);
+  }
+  driftBell(1,dt,168+30*sinf(phase[1]+.9),73+11*sinf(2*phase[1]+1)+depthShift[1]);
+}
+function foodLayer() {
+  // The plants never use their brightest three entries; reserve them for gold.
+  colors[61]=0xb2a0; colors[62]=0xfd43; colors[63]=0xffb5;
+  ink=0;
+  for(let i=0;i<15;i++) {
+    if(fall[i]<=0 || py[i]<0) continue;
+    let x=int(px[i]+.5), y=int(py[i]+.5);
+    let radius2=fall[i]<15?1:fall[i]<19?2:4;
+    for(let j=-2;j<=2;j++) for(let k=-2;k<=2;k++) {
+      let d=j*j+k*k;
+      if(d<=radius2 && y+j>=0 && y+j<240 && x+k>=0 && x+k<240)
+        light[(y+j)*240+x+k]=d==0?63:d<3?62:61;
+    }
+  }
+  for(let a=0;a<6;a++) if(sparkle[a]>0) {
+    let u=sparkle[a]/.46;
+    for(let k=0;k<6;k++) {
+      let angle=1.04719755*k+u*.4;
+      spot(biteX[a]+(12-10*u)*cosf(angle),biteY[a]+(12-10*u)*sinf(angle),1.55,214*u);
+    }
+  }
+}
+// A single 19 x 11 sprite, facing right. The tail moves independently.
+const clownArt=[
+  "........11111......",
+  ".......13333111....",
+  "......11445155411..",
+  "11..11315551455341.",
+  "1311543155144151641",
+  "1431534155133151131",
+  "1311533155133155331",
+  "11..11215512215531.",
+  "......11255121511..",
+  "........1122111....",
+  "..........11......."
+];
+const waypointX=new Array(3).fill(0);
+const waypointY=new Array(3).fill(0);
+function visitAnemone(dt) {
+  visitIn-=dt;
+  if(guest<0) {
+    if(visitIn>0 || foodCount()>0) return;
+    nest=between(0,1)<.5?0:1;
+    let best=1000;
+    for(let a=3;a<6;a++) {
+      let cost=fabsf(ax[a]-nestX(nest))+fabsf(ay[a]-nestY(nest))+between(0,95);
+      if(cost<best) { best=cost; guest=a; }
+    }
+    stay=0;
+  }
+  if(stay<=0) {
+    if(fabsf(ax[guest]-nestX(nest))<6 && fabsf(ay[guest]-nestY(nest)+12)<4)
+      stay=between(2.4,4.6);
+    return;
+  }
+  stay-=dt;
+  if(stay<=0) {
+    changeIn[guest]=0; guest=-1; stay=0; visitIn=between(7,15);
+  }
+}
+function swimClown(i,dt) {
+  let a=i+3, id=chooseFood(a);
+  let turn=fishTurn[i];
+  if(a==guest) {
+    waypointX[i]=nestX(nest)+2.2*sinf(phase[a]*2);
+    waypointY[i]=nestY(nest)-12-1.9*cosf(phase[a]*3);
+    speedGoal[a]=32;
+  } else if(changeIn[a]<=0 && id<0) {
+    // Short excursions interspersed with longer crossings of the tank.
+    let sign=between(0,1)<.6?-1:1;
+    if(turn<0) sign=-sign;
+    if(ax[a]<53) sign=1;
+    if(ax[a]>187) sign=-1;
+    waypointX[i]=limitTo(ax[a]+sign*between(34,112),19,221);
+    waypointY[i]=between(90,142)+i*33;
+    changeIn[a]=between(1.7,4.4);
+    speedGoal[a]=between(17,35);
+  }
+  let dx=waypointX[i]-ax[a], dy=waypointY[i]-ay[a];
+  let speed=speedGoal[a];
+  if(id>=0) {
+    dx=px[id]-ax[a]; dy=py[id]-ay[a];
+    // Aim just below a sinking pellet, then brake for the bite.
+    let lead=limitTo((fabsf(dx)+fabsf(dy))*.004,.07,.34);
+    dy+=fall[id]*lead;
+    speed=68;
+  }
+  let face=turn<0?-1:1;
+  if(fabsf(dx)>4) face=dx<0?-1:1;
+  turn+=limitTo(face-turn,-dt*5.4,dt*5.4);
+  fishTurn[i]=turn;
+  if(id>=0) dx-=7*turn;
+  let dist=sqrtf(dx*dx+dy*dy)+.001;
+  let gain=limitTo(speed/dist,0,id>=0?7.:2.);
+  let drive=limitTo(turn*face,0,1);
+  let vx=dx*gain*drive, vy=dy*gain;
+  if(id<0 && a!=guest) {
+    vy+=5*sinf(phase[a]*3+i)+7*(1-drive);
+    if(sparkle[a]>.18) { vx=0; vy=0; }
+  }
+  let response=limitTo(dt*(id>=0?10.:5.),0,1);
+  fishVX[i]+=(vx-fishVX[i])*response;
+  fishVY[i]+=(vy-fishVY[i])*response;
+  ax[a]=limitTo(ax[a]+fishVX[i]*dt,13,226);
+  ay[a]=limitTo(ay[a]+fishVY[i]*dt,24,218);
+  let effort=limitTo((fabsf(fishVX[i])+fabsf(fishVY[i]))/65.,0,1);
+  phase[a]=fmodf(phase[a]+dt,6.2831853);
+  tailBeat[i]=fmodf(tailBeat[i]+dt*(6+14*effort+4*(1-drive)),6.2831853);
+  if(id>=0) {
+    takeBite(a,id,ax[a]+7*turn,ay[a]+limitTo(fishVY[i]*.064,-3,3));
+    if(target[a]<0) changeIn[a]=0;
+  }
+}
+function clownfish(a) {
+  let turn=fishTurn[a-3];
+  let sign=turn<0?-1:1;
+  let width=.48+.52*fabsf(turn);
+  let tilt=limitTo(fishVY[a-3]*.009,-.42,.42);
+  let amp=(target[a]>=0?3.1:2.15)*width;
+  let cx=int(ax[a]+.5), cy=int(ay[a]+.5);
+  for(let i=0;i<19;i++) {
+    let rear=i<9?(9-i)/9.:0;
+    let bend=amp*rear*rear*sinf(tailBeat[a-3]-rear*1.6);
+    let x=cx+sign*int((i-10)*width);
+    let top=int(cy-4.5+(i-10)*tilt+bend);
+    for(let j=0;j<11;j++) {
+      let c=clownArt[j].charCodeAt(i)-48;
+      if(c<1) continue;
+      let y=top+j;
+      if(x>=0 && x<240 && y>=0 && y<240) light[y*240+x]=54+c;
+    }
+  }
+}
+function school() {
+  colors[55]=0x1042; colors[56]=0xba21; colors[57]=0xfba0;
+  colors[58]=0xfd65; colors[59]=0xffdc; colors[60]=0xffff;
+  for(let a=3;a<6;a++) clownfish(a);
+}
+function swimShark(dt) {
+  let previous=target[0], id=chooseFood(0);
+  let x=ax[0], y=ay[0], p=phase[0];
+  // Leave space for the glide into the bend, even during a fast stroke.
+  let lead=limitTo(fabsf(sharkVX)*1.19,14,36);
+  let dir=sharkSide;
+  let ty=55+14*sinf(p-.6)+6*sinf(2*p)+.64*depthShift[0];
+  if(id>=0) {
+    let gap=px[id]-x;
+    // Keep the chosen approach while the pellet drifts past the snout.
+    if(id!=previous && fabsf(gap)>12) dir=gap>0?1:-1;
+    if(px[id]<70) dir=-1;
+    if(px[id]>170) dir=1;
+    ty=limitTo(py[id]+.14*fall[id]-2,27,134);
+  } else {
+    if(x>188-lead) dir=-1;
+    if(x<52+lead) dir=1;
+    let nearBell=limitTo((80-fabsf(x-ax[1]))/45,0,1);
+    ty-=nearBell*limitTo(ty+30-ay[1],0,22);
+  }
+  if(dir!=sharkSide) {
+    // Reversing mid-bend must not flip the tail to the other side.
+    if(sinf(sharkYaw)<.05) sharkArc=y<56?1.:-1.;
+    sharkSide=dir;
+  }
+  // Ease into the turn and brake before the new heading. Keep angular momentum
+  // if a feeding target interrupts a patrol turn.
+  let goal=dir>0?0:3.14159265;
+  let turnRate=id>=0?2.64:1.32+.24*sharkDrive;
+  let desired=limitTo((goal-sharkYaw)*(id>=0?3.6:2.2),-turnRate,turnRate);
+  sharkSpin+=(desired-sharkSpin)*dt*(id>=0?8.:5.6);
+  sharkYaw=limitTo(sharkYaw+dt*sharkSpin,0,3.14159265);
+  sharkSpine+=(sharkYaw-sharkSpine)*dt*4.6;
+  sharkTail+=(sharkSpine-sharkTail)*dt*3.7;
+  let d=cosf(sharkYaw), bank=sinf(sharkYaw);
+  let drive=.5+.5*sinf(3*p+.4*sinf(p));
+  sharkDrive+=((id>=0?1.:drive*drive)-sharkDrive)*dt*3;
+  let vx=d*(14+10*sharkDrive)*rate[0]*(1-.17*bank);
+  let vy=limitTo((ty-y)*(id>=0?4.3:1.2),-32,32);
+  if(id>=0) {
+    let approach=limitTo(dir*d,0,1);
+    let chase=limitTo((px[id]-26*dir-x)*3,-48,48);
+    vx=vx*(1-approach)+chase*approach;
+  } else {
+    vy=vy*(1-.86*bank)+sharkArc*15*bank;
+  }
+  let response=dt*(id>=0?6.:2.5);
+  sharkVX+=(vx-sharkVX)*response;
+  sharkVY+=(vy-sharkVY)*response;
+  ax[0]=limitTo(x+dt*sharkVX,45,195); ay[0]=limitTo(y+dt*sharkVY,27,135);
+  sharkPitch+=(limitTo(sharkVY*.016,-.29,.29)-sharkPitch)*dt*4;
+  sharkBeat=fmodf(sharkBeat+dt*(2.35+2.75*sharkDrive+.024*fabsf(sharkVX)),6.2831853);
+  if(id>=0 && dir*d>.9) {
+    let tilt=d*sharkPitch+.12*(cosf(sharkSpine)-d), snout=26*d;
+    takeBite(0,id,ax[0]+snout*cosf(tilt)-2*sinf(tilt),ay[0]+2*cosf(tilt)+snout*sinf(tilt));
+  }
+}
+
+// Project each curved pectoral separately so the far fin slips behind the belly.
+function sharkFin(d,span,beat,side) {
+  let lift=3*sinf(beat-.6)+side*5*span;
+  let power=148+73*side*d;
+  let prevX=9*d, prevY=2;
+  for(let j=1;j<=18;j++) {
+    let t=j/18., w=1-t;
+    let x=d*(9-14*t-9*t*t)+side*span*(4+17*t);
+    let y=2+(6+5*side*d)*t+lift*t*t+2*sinf(3.14159*t);
+    move(x,y); trace(x-10*d*w*w,y+1.8*w,power*.52,1.23);
+    move(prevX,prevY); trace(x,y,power,1.26);
+    prevX=x; prevY=y;
+  }
+}
+function shark() {
+  let d=cosf(sharkYaw), span=sinf(sharkYaw), mid=cosf(sharkSpine), end=cosf(sharkTail);
+  let beat=sharkBeat, amp=2.1+3.8*sharkDrive;
+  let bend=5*(mid-d)+3*(end-mid)-6*span*sharkArc;
+  let rootX=-14*(mid+end), rootY=amp*sinf(beat-3.2)+bend;
+  let tailLight=1-.56*span*span;
+  pose(ax[0],ay[0],d*sharkPitch+.12*(mid-d));
+  // The fork flexes a little later than the narrow tail stock.
+  for(let s=-1;s<=1;s+=2) {
+    let x0=rootX, y0=rootY;
+    let sweep=(s<0?15:10)+2.2*sinf(beat-4);
+    for(let j=1;j<=17;j++) {
+      let t=j/17.;
+      let x=rootX-end*t*(sweep+4*(1-t));
+      let y=rootY+t*(s<0?-15:10)+t*2.2*sinf(beat-4.3);
+      move(x,y); trace(x+end*16*t*(1-t),y+s*(1-t),124*tailLight,1.24);
+      move(x0,y0); trace(x,y,(200-36*t)*tailLight,1.22);
+      x0=x; y0=y;
+    }
+  }
+  // A swept dorsal with a concave trailing edge.
+  for(let j=0;j<=14;j++) {
+    let t=j/14., x=mid*(4-9*t-8*t*t)-2*span, y=-5-12*t;
+    move(x,y); trace(x-mid*(13+8*t)*(1-t),y,89+45*t,1.13);
+    bead(x,y,1.24,205);
+  }
+  // The travelling wave grows along the rear half, leaving the head steady.
+  let lastTop=0, lastBase=0, last=0;
+  for(let i=-28;i<=33;i++) {
+    let t=i<0?-i/28.:0, u=i>0?i/33.:0;
+    let x=i<0?i*(mid+.5*t*(end-mid)):i*(d+.5*(mid-d)*(1-u)*(1-u));
+    let center=t*t*(amp*sinf(beat-3.2*t)+bend)-.65*u*u+2*span*sharkArc*u;
+    let h=i<0?1.1+5.4*(1-t)*(1-t*t):6.5*(1-u*u*u);
+    let top=center-h, base=center+.77*h;
+    move(x,top); trace(x,center,62+33*u,1.12); trace(x,base,105+25*u,1.14);
+    if(i>-28) {
+      move(last,lastTop); trace(x,top,172+51*u,1.2);
+      move(last,lastBase); trace(x,base,149+49*u,1.12);
+    }
+    last=x; lastTop=top; lastBase=base;
+  }
+  // Foreshortened cheeks widen progressively, without a separate frontal sprite.
+  let face=18*d, width=8*span;
+  for(let j=-9;j<=9;j++) {
+    let t=j/9., h=5.8*sqrtf(1-t*t);
+    move(face+width*t,-h); trace(face+width*t,.8*h,112*span,1.16);
+  }
+  for(let s=-1;s<=1;s+=2) {
+    sharkFin(mid,span,beat,s);
+    let eye=21*d+s*.77*width, power=207+48*s*d;
+    move(eye-2*d,-2.65); trace(eye+d,-1.8,power,1.12);
+    bead(eye,-2,1.21,power);
+    move(26*d,2.3); trace(24*d+s*.68*width,1.7,186,1.03);
+  }
+  for(let j=0;j<3;j++) {
+    let x=(10+2.55*j)*d;
+    move(x,-2.6); trace(x-1.25*d,.8,158*d*d,1.);
+  }
+}
+// Ease into each turn without discontinuities at the loop boundary.
+function heading(q) {
+  return q-.29*sinf(2*q)+.08*sinf(q+.45);
+}
+function fin(dir,span,beat,roll,power,side) {
+  let gain=.84+.16*side*dir;
+  let a0=dir*17, b0=-dir*20;
+  let front0=-4*span, back0=4*span;
+  for(let k=1;k<=42;k++) {
+    let u=k/42., w=1-u;
+    // The trailing edge follows the leading edge. Both meet at the tip.
+    let wave=beat-1.2*u-1.22*u*u+.12*side*span;
+    let lift=power*u*(.42+.58*u);
+    let bend=sinf(wave), bank=side*roll*u;
+    let across=side*43*u*span*(1-.12*bend*bend*u);
+    let sweep=-19*u*u-4*u*u*u*cosf(wave);
+    let a=dir*(sweep+17*w*(1+u))+across;
+    let b=dir*(sweep-20*w*w)+across;
+    let depth=4*span*w*(1+u);
+    let front=bank+lift*bend-depth;
+    let back=bank+lift*sinf(wave-1.35*w)+depth+3*u*w;
+    // Fade out the roots where both wings project across the torso.
+    let rim=u*(2-u);
+    move(a,front); trace(b,back,gain*(32+67*rim),1.19);
+    move(a0,front0); trace(a,front,gain*(81+173*rim),1.44);
+    move(b0,back0); trace(b,back,gain*(58+130*rim),1.23);
+    if(k%6==0 && k<38) bead(.69*a+.31*b,.69*front+.31*back,1.18,gain*(60+158*rim));
+    a0=a; b0=b; front0=front; back0=back;
+  }
+}
+function strokeAngle(p) {
+  return 7*p+.66*sinf(2*p+.5)+.25*cosf(3*p);
+}
+function course(p) {
+  return p-.075*sinf(2*p)+.08*sinf(p+.6)-.014*cosf(strokeAngle(p)-.5);
+}
+function stepTank(dt) {
+  stepFlow(dt);
+  swimShark(dt);
+  let p=phase[2], q=course(p), stroke=strokeAngle(p);
+  let beat=stroke-.35*sinf(stroke-1.6);
+  let y=149+13*sinf(2*q+.27)+7*cosf(q+.6)+2*sinf(beat-1.7);
+  forage(2,dt,120+65*sinf(q),y+depthShift[2],heading(q+.065));
+  visitAnemone(dt);
+  for(let i=0;i<3;i++) swimClown((leadFish+i)%3,dt);
+}
+function glider(p) {
+  let stroke=strokeAngle(p);
+  let beat=stroke-.35*sinf(stroke-1.6);
+  let q=course(p);
+  let dir=cosf(facing), span=sinf(facing);
+  let roll=7+8*span*span+3*sinf(3*q-.85);
+  let power=17+4*cosf(2*q-.35)+3*sinf(3*p);
+  let pitch=.21*cosf(2*q+.64)-.09*sinf(q)+.04*cosf(beat-.8);
+  pose(ax[2],ay[2],pitch*dir);
+  let size=.95+.1*cosf(q);
+  co*=size; si*=size;
+  // Accumulate earlier headings along the flexible tail.
+  let tx=-21*dir, ty=1;
+  move(tx,ty);
+  for(let j=1;j<=24;j++) {
+    let t=j/24.;
+    tx-=1.73*cosf(facing+heading(q+.065-.85*t)-heading(q+.065));
+    ty+=.21+.44*sinf(5*p-4*t)+.52*t*cosf(2*q-1.7*t);
+    trace(tx,ty,150-54*t,1.38-.4*t);
+  }
+  fin(dir,span,beat,roll,power,-1);
+  // Keep the back and belly below the moving wing highlights.
+  let half=sqrtf(23*23*dir*dir+11*11*span*span);
+  for(let i=-26;i<=26;i++) {
+    let t=i/26., r=sqrtf(1-t*t), x=half*t;
+    let y=-6.6*r*(1+.66*t*dir), base=4.2*r*(1+.7*t*dir);
+    move(x,y); trace(x,base,42+10*t*dir,1.2);
+    spot(ox+x*co-y*si,oy+x*si+y*co,1.13,94+18*t*dir);
+    spot(ox+x*co-base*si,oy+x*si+base*co,1.14,111+20*t*dir);
+  }
+  fin(dir,span,beat,roll,power,1);
+  for(let i=-1;i<=1;i+=2) {
+    let x=18*dir+i*7*span;
+    move(x,-1+i*.8); trace(x+7*dir+i*2*span,-2+i*1.7,140,1.42);
+    trace(x+10*dir+i*span,-5+i*1.9,181,1.25);
+    bead(x-2*dir,-4+i*.55,1.48,226);
+  }
+}
+function moon(a,s) {
+  let beat=pulseAngle(bellClock[a]), drift=phase[a]+a*2.1;
+  let w=s*(18+3.7*cosf(beat)), h=s*(15-2.4*cosf(beat));
+  let lean=.008*bellVX[a]+.055*sinf(drift*2);
+  let bob=(5.6-2.6*pursuit[a])*cosf(beat-.42);
+  pose(ax[a],ay[a]+bob,lean);
+  // All seven strands share the same delayed bell widths.
+  const widths=new Array(19);
+  for(let k=1;k<=18;k++) widths[k]=s*(18+3.7*cosf(pulseAngle(bellClock[a]-2.6*k/18.)))*.26;
+  for(let j=-3;j<=3;j++) {
+    let root=w*j*.26, len=s*(38+6*cosf(j*2.4)-j*j);
+    move(root,0);
+    for(let k=1;k<=18;k++) {
+      let t=k/18., lag=bellClock[a]-2.6*t;
+      let wave=lag-2.4*t+j*1.4;
+      let dx=4*sinf(wave)-5*cosf(drift-1.8*t)+2*sinf(lag-10*t+j)-.24*trail[a]*t;
+      let delayed=widths[k]*j;
+      let stretch=t*(2.3*sinf(lag)-.12*bellVY[a]);
+      let v=163+37*cosf(wave)-37*t;
+      trace(delayed+s*t*dx,len*t+stretch+1.6*t*sinf(wave),v,j%2==0?1.07:1.39);
+    }
+  }
+  for(let i=-18;i<=18;i++) {
+    let u=i/18., r=sqrtf(1-u*u);
+    move(w*u,-h*r); trace(w*u,2*r,57+36*u*u,1.27);
+  }
+  for(let j=-2;j<=2;j++) {
+    move(0,-h);
+    for(let k=1;k<=15;k++) {
+      let a=k*.10471976;
+      trace(.5*j*w*sinf(a),-h*cosf(a)+(4-j*j)*.62*sinf(a),j*j==4?238:150,j*j==4?1.55:1.06);
+    }
+  }
+  move(-w,0);
+  for(let i=1;i<=36;i++) {
+    let a=i*.08726646;
+    trace(-w*cosf(a),(2.8+cosf(12*a))*sinf(a),245,1.32);
+    if(i%6==3) bead(-w*cosf(a),-3*sinf(a),1.28,225);
+  }
+}
+function tank(orbit) {
+  let p=fmodf(2*orbit,6.2831853);
+  habitat(p);
+  ink=2; moon(1,.79);
+  ink=1; shark();
+  ink=3; glider(phase[2]);
+  anemones(p,0);
+  school();
+  anemones(p,1);
+  foodLayer();
+}
+let shoalCount=112;
+const seaX=new Array(112).fill(0);
+const seaY=new Array(112).fill(0);
+const seaVX=new Array(112).fill(0);
+const seaVY=new Array(112).fill(0);
+const nextVX=new Array(112).fill(0);
+const nextVY=new Array(112).fill(0);
+const flick=new Array(112).fill(0);
+const cellHead=new Array(64).fill(0);
+const cellNext=new Array(112).fill(0);
+let seaPhase=0, lureX=0, lureY=0, lureTime=0;
+function seaClip(v,lo,hi) { return v<lo?lo:v>hi?hi:v; }
+function gatherAt(x,y) {
+  lureX=seaClip(x,32,208); lureY=seaClip(y,32,208); lureTime=4.8;
+}
+function startOcean(seed) {
+  seaPhase=0; lureTime=0;
+  for(let i=0;i<shoalCount;i++) {
+    seed=(seed*25173+13849)&65535;
+    let a=i*2.399963, r=sqrtf((i+.5)/shoalCount), jitter=seed/65536.;
+    seaX[i]=94+82*r*cosf(a)+5*jitter;
+    seaY[i]=124+46*r*sinf(a)+12*sinf(.048*seaX[i])+4*jitter;
+    seaVX[i]=22+10*jitter; seaVY[i]=-10+7*sinf(a);
+    flick[i]=jitter*6.2831853;
+  }
+}
+function stepOcean(dt) {
+  seaPhase=fmodf(seaPhase+dt*.19634954,6.2831853);
+  let p=seaPhase;
+  if(lureTime>0) lureTime-=dt;
+  let pull=seaClip(lureTime,0,1);
+  let curl=.5+.5*cosf(3*p+1.8);
+  let spin=12*sinf(2*p+.5)*(1+curl)+22*pull;
+  let spacing=15.6-3.2*curl-2.6*pull;
+  // Sample a meandering current at different delays along the shoal.
+  const flowX=new Array(14);
+  const flowY=new Array(14);
+  for(let k=0;k<14;k++) {
+    let q=p+.28-(k/13.-.5)*(1.28-.59*curl);
+    let cx=120+73*sinf(2*q+.42*sinf(3*q)), cy=118-53*sinf(3*q+.6);
+    flowX[k]=cx+(lureX-cx)*pull; flowY[k]=cy+(lureY-cy)*pull;
+  }
+  // 32-pixel cells: the full perception radius fits inside a 3x3 search.
+  for(let c=0;c<64;c++) cellHead[c]=-1;
+  for(let i=0;i<shoalCount;i++) {
+    let cell=(int(seaX[i])>>5)+8*(int(seaY[i])>>5);
+    cellNext[i]=cellHead[cell]; cellHead[cell]=i;
+  }
+  for(let i=0;i<shoalCount;i++) {
+    let x=seaX[i], y=seaY[i], vx=seaVX[i], vy=seaVY[i];
+    let col=int(x)>>5, row=int(y)>>5;
+    let sx=0, sy=0, mx=0, my=0, ux=0, uy=0, weight=0;
+    for(let b=row-1;b<=row+1;b++) for(let a=col-1;a<=col+1;a++) {
+      if(a<0 || b<0 || a>7 || b>7) continue;
+      for(let j=cellHead[b*8+a];j>=0;j=cellNext[j]) {
+        if(i==j) continue;
+        let dx=seaX[j]-x, dy=seaY[j]-y, rr=dx*dx+dy*dy;
+        if(rr>=1024) continue;
+        let w=1-rr/1024.;
+        if(dx*vx+dy*vy<0) w*=.54;
+        mx+=dx*w; my+=dy*w; ux+=seaVX[j]*w; uy+=seaVY[j]*w; weight+=w;
+        if(rr<spacing*spacing) {
+          let avoid=(spacing*spacing-rr)/(rr+5);
+          sx-=dx*avoid; sy-=dy*avoid;
+        }
+      }
+    }
+    // Local separation, alignment and cohesion. Current bends the whole shoal.
+    let fx=0, fy=0;
+    if(weight>0) {
+      fx=2.8*(ux/weight-vx)+1.15*mx/weight;
+      fy=2.8*(uy/weight-vy)+1.15*my/weight;
+    }
+    let dx=flowX[i%14]-x, dy=flowY[i%14]-y, inv=1/sqrtf(225+dx*dx+dy*dy);
+    let inward=.48+.15*curl+.79*pull;
+    let speed=sqrtf(vx*vx+vy*vy+.001);
+    let cruise=27+4*sinf(5*p+i*1.7)+6*pull;
+    let thrust=2.6*(cruise-speed)/(speed+.2);
+    fx+=sx*5+vx*thrust+dx*inward+dy*spin*inv+5*sinf(4*p+y*.055);
+    fy+=sy*5+vy*thrust+dy*inward-dx*spin*inv+7*cosf(3*p+x*.06);
+    fx+=6*(seaClip(x,26,214)-x); fy+=6*(seaClip(y,27,213)-y);
+    let gain=dt*seaClip(99/sqrtf(fx*fx+fy*fy+.01),0,1);
+    vx+=gain*fx; vy+=gain*fy;
+    let cap=seaClip(49/sqrtf(vx*vx+vy*vy+.01),0,1);
+    nextVX[i]=vx*cap; nextVY[i]=vy*cap;
+    flick[i]=fmodf(flick[i]+dt*(5+.25*speed),6.2831853);
+  }
+  // Commit at once so a fish never observes a mixture of old and new headings.
+  for(let i=0;i<shoalCount;i++) {
+    seaVX[i]=nextVX[i]; seaVY[i]=nextVY[i];
+    seaX[i]=seaClip(seaX[i]+dt*seaVX[i],7,232);
+    seaY[i]=seaClip(seaY[i]+dt*seaVY[i],7,232);
+  }
+}
+function openWater(p) {
+  ink=-1;
+  for(let i=0;i<256;i++) {
+    let lo=i<64?0x00020b:i<128?0x053454:i<192?0x0f96bd:0x66e7fa;
+    let hi=i<64?0x053454:i<128?0x0f96bd:i<192?0x66e7fa:0xffffff;
+    let r=ramp(lo>>16,hi>>16,i&63), g=ramp((lo>>8)&255,(hi>>8)&255,i&63);
+    let b=ramp(lo&255,hi&255,i&63);
+    colors[i]=((r>>3)<<11)|((g>>2)<<5)|(b>>3);
+  }
+  // A drifting surface pattern projected diagonally into the water.
+  const sun=new Array(320);
+  for(let i=0;i<320;i++) {
+    let crest=.5+.5*sinf(.097*i+2*sinf(.046*i+2*p)+p);
+    sun[i]=26+14*sinf(.032*i-p)+crest*crest*(22+10*sinf(.42*i+3*p));
+  }
+  for(let y=0;y<240;y++) {
+    let drift=int(.3*y+2+2*sinf(4*p+.09*y));
+    let depth=1-y/240.;
+    for(let x=0;x<240;x++) light[y*240+x]=int(3+depth*depth*sun[x+drift]);
+  }
+  for(let i=0;i<74;i++) {
+    let x=(i*71)%240+4*sinf(p*2+i);
+    let y=fmodf(240+(i*137)%240-240*p/6.2831853,240.);
+    spot(x,y,1.22,81+33*sinf(i+5*p));
+    if(i<36) {
+      let sy=3+2*sinf(.08*x+4*p)+1.6*cosf(.16*x-5*p)+(i%3)*3;
+      for(let k=0;k<5;k++) spot(x+k,sy-.16*k,1.22,91+23*sinf(i+p*6));
+    }
+  }
+}
+function ocean() {
+  openWater(seaPhase);
+  for(let i=0;i<shoalCount;i++) {
+    let vx=seaVX[i], vy=seaVY[i], speed=sqrtf(vx*vx+vy*vy+.0001);
+    let dx=vx/speed, dy=vy/speed, layer=(i%7)/6.;
+    let scale=.72+.51*layer, wag=sinf(flick[i])*1.03;
+    let flash=sinf(seaX[i]*.055+seaY[i]*.037+seaPhase*6+dy*2);
+    let shine=141+69*layer+38*flash;
+    ox=seaX[i]; oy=seaY[i]; co=dx*scale; si=dy*scale;
+    for(let j=-3;j<=3;j++) {
+      let t=j/3.;
+      let lean=j<0?wag*t*t*.48:0;
+      let w=(1.8-.82*t*t+.22*t)*scale+.35;
+      spot(ox+j*co-lean*si,oy+j*si+lean*co,w,shine*(1-.25*t*t));
+    }
+    for(let s=-1;s<=1;s+=2) {
+      move(-2,.26*wag); trace(-5.4,1.65*s+wag,shine*.82,1.05);
+    }
+    spot(ox+1.5*co+.6*si,oy+1.5*si-.6*co,1.28,shine+34);
+  }
+  if(lureTime>0) {
+    let age=4.8-lureTime;
+    for(let i=0;i<24;i++) {
+      let a=.2617994*i, r=5+4*fmodf(age,1.);
+      spot(lureX+r*cosf(a),lureY+r*sinf(a),1.4,184*seaClip(lureTime,0,1));
+    }
+  }
+}
+function render(ray,cycle) {
+  if(ray==3) { ocean(); return; }
+  erase();
+  let p=cycle*6.2831853;
+  if(ray==2) { tank(p); return; }
+  ink=-1; palette(ray);
+  plankton(p);
+  if(ray) manta(p); else jelly(p);
+}
+const interval=50;
+const sceneMs=12000;
+const mode=3;
+
+const $=q=>document.querySelector(q), ctx=$('canvas').getContext('2d'), pixels=ctx.createImageData(240,240);
+const slider=$('input'), pause=$('#pause'), zoom=$('#zoom'), buttons=[...document.querySelectorAll('nav button')];
+let selected=mode, ray=mode===2?1:0, time=0, running=true, last=performance.now();
+let period=sceneMs;
+startTank(Math.floor(Math.random()*65536));
+startOcean(Math.floor(Math.random()*65536));
+$('#shoalSize').textContent=`银蓝鱼群 · ${shoalCount} 条`;
+function dropFood(){
+  if(ray!==2 || !feed()) return;
+  if(!running) pause.click();
+  draw();
+}
+$('#feed').onclick=dropFood;
+function attract(x,y){
+  gatherAt(x,y);
+  if(!running) pause.click();
+  draw();
+}
+$('#gather').onclick=()=>attract(120,120);
+ctx.canvas.onclick=e=>{
+  if(ray!==3) return dropFood();
+  const box=ctx.canvas.getBoundingClientRect();
+  attract((e.clientX-box.left)*240/box.width,(e.clientY-box.top)*240/box.height);
+};
+document.addEventListener('keydown',e=>{
+  if(ray===2 && e.code==='KeyF' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) dropFood();
+});
+function draw(){
+  render(ray,time/period);
+  if(ray===2){
+    const n=foodCount();
+    $('#feed').disabled=n>10;
+    const summary=`水中 ${n} 颗　吃掉 ${meals.reduce((sum,n)=>sum+n,0)} 颗`;
+    if($('#catch').textContent!==summary) $('#catch').textContent=summary;
+  }
+  for(let i=0,j=0;i<light.length;i++){
+    let c=colors[light[i]];
+    pixels.data[j++]=(c>>11)*255/31;pixels.data[j++]=((c>>5)&63)*255/63;
+    pixels.data[j++]=(c&31)*255/31;pixels.data[j++]=255;
+  }
+  ctx.putImageData(pixels,0,0);
+  document.body.classList.toggle('ray',ray===1);
+  document.body.classList.toggle('tank',ray===2);
+  document.body.classList.toggle('ocean',ray===3);
+  $('#animal').textContent=['水母','魔鬼鱼','小鱼缸','海洋鱼群'][ray];
+  slider.value=time;$('output').value=(time/1000).toFixed(1)+' / '+(period/1000)+' s';
+}
+function choose(i){
+  selected=i;
+  const next=i?i-1:ray>=2?0:ray;
+  document.title= i===4?'微光鱼缸 · 海洋鱼群':'微光鱼缸 · 投喂';
+  if(ray!==next){ray=next;time=0}
+  period=ray===2?2*sceneMs:sceneMs;
+  slider.max=period-1;
+  buttons.forEach(b=>b.setAttribute('aria-pressed',+b.dataset.mode===i));draw();
+}
+buttons.forEach(b=>b.onclick=()=>choose(+b.dataset.mode));
+zoom.onclick=()=>zoom.textContent=document.body.classList.toggle('native')?'2×':'1×';
+pause.onclick=()=>{running=!running;last=performance.now();pause.classList.toggle('still',!running);pause.title=running?'暂停':'播放';pause.setAttribute('aria-label',pause.title)};
+slider.oninput=()=>{time=+slider.value;last=performance.now();draw()};
+function tick(now){
+  if(running && now-last>=interval){
+    if(ray===2) stepTank(Math.min(now-last,100)*.001);
+    if(ray===3) stepOcean(Math.min(now-last,100)*.001);
+    time+=now-last;last=now;
+    if(!selected && (Math.floor(time/period)&1)) ray=1-ray;
+    time%=period;draw();
+  }
+  requestAnimationFrame(tick);
+}
+choose(location.hash==='#ocean'?4:mode);requestAnimationFrame(tick);
+</script></html>
