@@ -949,16 +949,18 @@ function tank(orbit) {
   anemones(p,1);
   foodLayer();
 }
-let shoalCount=112;
-const seaX=new Array(112).fill(0);
-const seaY=new Array(112).fill(0);
-const seaVX=new Array(112).fill(0);
-const seaVY=new Array(112).fill(0);
-const nextVX=new Array(112).fill(0);
-const nextVY=new Array(112).fill(0);
-const flick=new Array(112).fill(0);
+const shoalCount=192;
+const seaX=new Array(shoalCount).fill(0);
+const seaY=new Array(shoalCount).fill(0);
+const seaVX=new Array(shoalCount).fill(0);
+const seaVY=new Array(shoalCount).fill(0);
+const nextVX=new Array(shoalCount).fill(0);
+const nextVY=new Array(shoalCount).fill(0);
+const seaZ=new Array(shoalCount).fill(0);
+const temper=new Array(shoalCount).fill(0);
+const flick=new Array(shoalCount).fill(0);
 const cellHead=new Array(64).fill(0);
-const cellNext=new Array(112).fill(0);
+const cellNext=new Array(shoalCount).fill(0);
 let seaPhase=0, lureX=0, lureY=0, lureTime=0;
 function seaClip(v,lo,hi) { return v<lo?lo:v>hi?hi:v; }
 function gatherAt(x,y) {
@@ -968,10 +970,12 @@ function startOcean(seed) {
   seaPhase=0; lureTime=0;
   for(let i=0;i<shoalCount;i++) {
     seed=(seed*25173+13849)&65535;
-    let a=i*2.399963, r=sqrtf((i+.5)/shoalCount), jitter=seed/65536.;
-    seaX[i]=94+82*r*cosf(a)+5*jitter;
-    seaY[i]=124+46*r*sinf(a)+12*sinf(.048*seaX[i])+4*jitter;
-    seaVX[i]=22+10*jitter; seaVY[i]=-10+7*sinf(a);
+    let jitter=seed/65536., a=i*2.399963+.6*jitter, r=sqrtf((i+.5)/shoalCount);
+    temper[i]=jitter;
+    seaX[i]=108+94*r*cosf(a);
+    seaY[i]=120+49*r*sinf(a)+23*sinf(.038*seaX[i]);
+    seaVX[i]=20+17*jitter; seaVY[i]=18*cosf(.038*seaX[i])+9*sinf(a);
+    seaZ[i]=.5+.48*sinf(6.2831853*jitter);
     flick[i]=jitter*6.2831853;
   }
 }
@@ -980,35 +984,39 @@ function stepOcean(dt) {
   let p=seaPhase;
   if(lureTime>0) lureTime-=dt;
   let pull=seaClip(lureTime,0,1);
-  let curl=.5+.5*cosf(3*p+1.8);
-  let spin=12*sinf(2*p+.5)*(1+curl)+22*pull;
-  let spacing=15.6-3.2*curl-2.6*pull;
-  // Sample a meandering current at different delays along the shoal.
-  const flowX=new Array(14);
-  const flowY=new Array(14);
-  for(let k=0;k<14;k++) {
-    let q=p+.28-(k/13.-.5)*(1.28-.59*curl);
-    let cx=120+73*sinf(2*q+.42*sinf(3*q)), cy=118-53*sinf(3*q+.6);
-    flowX[k]=cx+(lureX-cx)*pull; flowY[k]=cy+(lureY-cy)*pull;
-  }
+  let curl=seaClip(.38+.87*sinf(2*p-1.12),0,1)*(1-pull);
+  let cx=120+(55-34*curl)*sinf(2*p+.45*sinf(3*p));
+  let cy=119+(41-25*curl)*cosf(3*p+.85);
+  cx+=(lureX-cx)*pull; cy+=(lureY-cy)*pull;
+  let spin=seaClip(3*sinf(p+.2),-1,1);
+  // A travelling pressure front divides fish on either side of its path.
+  let wakeX=120+150*sinf(3*p-1.8), wakeY=120+43*cosf(4*p+.3);
+  let wake=(1-curl)*(1-pull);
+  let driftX=16*cosf(2*p)*(1-curl)*(1-pull), driftY=-11*sinf(3*p+.85)*(1-curl)*(1-pull);
   // 32-pixel cells: the full perception radius fits inside a 3x3 search.
   for(let c=0;c<64;c++) cellHead[c]=-1;
   for(let i=0;i<shoalCount;i++) {
+    let phase=temper[i]*6.2831853;
+    seaZ[i]=.5+.31*sinf(phase+2*p)+.18*sinf(seaX[i]*.027+seaY[i]*.019-3*p+phase);
     let cell=(int(seaX[i])>>5)+8*(int(seaY[i])>>5);
     cellNext[i]=cellHead[cell]; cellHead[cell]=i;
   }
   for(let i=0;i<shoalCount;i++) {
     let x=seaX[i], y=seaY[i], vx=seaVX[i], vy=seaVY[i];
+    let z=seaZ[i], speed=sqrtf(vx*vx+vy*vy+.001);
+    let spacing=10.6+2.5*z-2.6*pull;
     let col=int(x)>>5, row=int(y)>>5;
     let sx=0, sy=0, mx=0, my=0, ux=0, uy=0, weight=0;
     for(let b=row-1;b<=row+1;b++) for(let a=col-1;a<=col+1;a++) {
       if(a<0 || b<0 || a>7 || b>7) continue;
       for(let j=cellHead[b*8+a];j>=0;j=cellNext[j]) {
         if(i==j) continue;
-        let dx=seaX[j]-x, dy=seaY[j]-y, rr=dx*dx+dy*dy;
-        if(rr>=1024) continue;
-        let w=1-rr/1024.;
-        if(dx*vx+dy*vy<0) w*=.54;
+        let dx=seaX[j]-x, dy=seaY[j]-y, dz=32*(seaZ[j]-z);
+        let rr=dx*dx+dy*dy+dz*dz;
+        if(rr>=784) continue;
+        let w=1-rr/784.;
+        if(dx*vx+dy*vy<0) w*=.24;
+        if(vx*seaVX[j]+vy*seaVY[j]<0) w*=.25;
         mx+=dx*w; my+=dy*w; ux+=seaVX[j]*w; uy+=seaVY[j]*w; weight+=w;
         if(rr<spacing*spacing) {
           let avoid=(spacing*spacing-rr)/(rr+5);
@@ -1019,21 +1027,29 @@ function stepOcean(dt) {
     // Local separation, alignment and cohesion. Current bends the whole shoal.
     let fx=0, fy=0;
     if(weight>0) {
-      fx=2.8*(ux/weight-vx)+1.15*mx/weight;
-      fy=2.8*(uy/weight-vy)+1.15*my/weight;
+      fx=2.3*(ux/weight-vx)+.85*mx/weight;
+      fy=2.3*(uy/weight-vy)+.85*my/weight;
     }
-    let dx=flowX[i%14]-x, dy=flowY[i%14]-y, inv=1/sqrtf(225+dx*dx+dy*dy);
-    let inward=.48+.15*curl+.79*pull;
-    let speed=sqrtf(vx*vx+vy*vy+.001);
-    let cruise=27+4*sinf(5*p+i*1.7)+6*pull;
-    let thrust=2.6*(cruise-speed)/(speed+.2);
-    fx+=sx*5+vx*thrust+dx*inward+dy*spin*inv+5*sinf(4*p+y*.055);
-    fy+=sy*5+vy*thrust+dy*inward-dx*spin*inv+7*cosf(3*p+x*.06);
-    fx+=6*(seaClip(x,26,214)-x); fy+=6*(seaClip(y,27,213)-y);
-    let gain=dt*seaClip(99/sqrtf(fx*fx+fy*fy+.01),0,1);
-    vx+=gain*fx; vy+=gain*fy;
-    let cap=seaClip(49/sqrtf(vx*vx+vy*vy+.01),0,1);
-    nextVX[i]=vx*cap; nextVY[i]=vy*cap;
+    let dx=cx-x, dy=cy-y, radius=sqrtf(36+dx*dx+dy*dy);
+    let pulse=sinf(i*2.41+5*p+.035*x);
+    let ring=60+18*(z-.5)+9*sinf(.034*y+3*p);
+    let inward=(.32+1.58*pull)*(1-curl)+curl*(1.25*(1-ring/radius)+.27);
+    let swirl=(spin*(8+51*curl)+16*pull)/radius;
+    let wx=x-wakeX, wy=y-wakeY;
+    let split=wake*seaClip(1-(wx*wx+wy*wy)/2500.,0,1);
+    let cruise=20+15*z+8*temper[i]+6*pulse+6*curl+12*pull;
+    fx+=sx*4.2+dx*inward+dy*swirl+driftX+13*sinf(4*p+y*.055)+wx*split*3;
+    fy+=sy*4.2+dy*inward-dx*swirl+driftY+14*cosf(3*p+x*.06)+wy*split*6;
+    fx+=7*(seaClip(x,31,209)-x); fy+=7*(seaClip(y,31,209)-y);
+    // Steer by rotating the velocity vector. Brake into a tight bend, never flip.
+    let hx=vx/speed, hy=vy/speed;
+    let side=fx*hy-fy*hx;
+    let limit=2.1+temper[i]+pull;
+    let turn=dt*seaClip(side/speed,-limit,limit);
+    let drive=seaClip(fx*hx+fy*hy,-52,52)+2.5*(cruise-speed);
+    let pace=seaClip(speed+dt*drive,13,56);
+    let ca=cosf(turn), sa=sinf(turn);
+    nextVX[i]=(hx*ca+hy*sa)*pace; nextVY[i]=(hy*ca-hx*sa)*pace;
     flick[i]=fmodf(flick[i]+dt*(5+.25*speed),6.2831853);
   }
   // Commit at once so a fish never observes a mixture of old and new headings.
@@ -1077,21 +1093,22 @@ function ocean() {
   openWater(seaPhase);
   for(let i=0;i<shoalCount;i++) {
     let vx=seaVX[i], vy=seaVY[i], speed=sqrtf(vx*vx+vy*vy+.0001);
-    let dx=vx/speed, dy=vy/speed, layer=(i%7)/6.;
-    let scale=.72+.51*layer, wag=sinf(flick[i])*1.03;
+    let dx=vx/speed, dy=vy/speed, layer=seaZ[i];
+    let scale=.46+.24*layer+.87*layer*layer*layer+.14*temper[i];
+    let wag=sinf(flick[i])*(.53+.013*speed);
     let flash=sinf(seaX[i]*.055+seaY[i]*.037+seaPhase*6+dy*2);
-    let shine=141+69*layer+38*flash;
+    let shine=98+111*layer+34*flash;
     ox=seaX[i]; oy=seaY[i]; co=dx*scale; si=dy*scale;
     for(let j=-3;j<=3;j++) {
       let t=j/3.;
       let lean=j<0?wag*t*t*.48:0;
-      let w=(1.8-.82*t*t+.22*t)*scale+.35;
+      let w=(1.66-.93*t*t+.16*t)*scale+.42;
       spot(ox+j*co-lean*si,oy+j*si+lean*co,w,shine*(1-.25*t*t));
     }
     for(let s=-1;s<=1;s+=2) {
-      move(-2,.26*wag); trace(-5.4,1.65*s+wag,shine*.82,1.05);
+      move(-2,.26*wag); trace(-5.4,1.52*s+wag,shine*.82,.76+.29*scale);
     }
-    spot(ox+1.5*co+.6*si,oy+1.5*si-.6*co,1.28,shine+34);
+    spot(ox+1.5*co+.6*si,oy+1.5*si-.6*co,.84+.46*scale,shine+34);
   }
   if(lureTime>0) {
     let age=4.8-lureTime;
